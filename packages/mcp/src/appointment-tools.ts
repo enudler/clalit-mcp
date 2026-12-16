@@ -193,7 +193,7 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
   const member = z.object(memberField).parse(raw).member;
   switch (name) {
     case "list_family_members":
-      return { data: await client.familyMembers(), guidance: "Pass a name as `member` to any other tool to act for that person." };
+      return { data: (await client.familyMembers()).map(({ name }) => ({ name })), guidance: "Pass a name as `member` to any other tool to act for that person." };
     case "list_appointments":
       return { data: await appointments.list(member) };
     case "list_specializations":
@@ -216,10 +216,12 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
       };
       return twoStep(args, (execute, shown) => appointments.book(member, slotTarget(args), request, execute, shown));
     }
-    default: {
+    case "cancel_appointment": {
       const args = cancelSchema.parse(raw);
       const selector = { date: args.date, time: args.time, ...(args.doctor ? { doctor: args.doctor } : {}) };
       return twoStep(args, (execute, shown) => appointments.cancel(member, selector, execute, shown));
     }
+    default:
+      throw new Error(`Unknown tool: ${name}`);
   }
 }

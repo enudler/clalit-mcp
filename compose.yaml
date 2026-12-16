@@ -1,6 +1,6 @@
 # Example stack behind Traefik: MCP over HTTP on the private network only, and the sign-in page on its own host name.
-# The sign-in page has no login of its own: put an access proxy in front of it.
-# .env: CLALIT_MCP_TOKEN, CLALIT_LOGIN_DOMAIN
+# The sign-in page has no login of its own: it MUST sit behind an access proxy (docs/HOSTING.md).
+# Settings come from .env; copy .env.example.
 services:
   clalit-mcp:
     build: .
@@ -13,7 +13,9 @@ services:
     environment:
       CLALIT_LOGIN_HOST: 0.0.0.0
       CLALIT_LOGIN_URL: https://${CLALIT_LOGIN_DOMAIN:?set the sign-in page's host name}/
-      CLALIT_ALLOW_BOOKING: "1"
+      CLALIT_MCP_HOST: 0.0.0.0
+      CLALIT_ALLOW_BOOKING: ${CLALIT_ALLOW_BOOKING:-0}
+      CLALIT_SESSION_LENGTH: ${CLALIT_SESSION_LENGTH:-1d}
     volumes:
       - clalit-data:/data
     networks:
@@ -21,7 +23,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.clalit-login.rule=Host(`${CLALIT_LOGIN_DOMAIN}`)
-      # web only: reachable through the tunnel and its access proxy, not Traefik's LAN-published 443
+      # web only: for a tunnel that ends TLS and checks access before Traefik. Without one, use your TLS entrypoint
+      # and add a forward-auth middleware to this router.
       - traefik.http.routers.clalit-login.entrypoints=web
       - traefik.http.services.clalit-login.loadbalancer.server.port=8765
       - traefik.docker.network=proxy-network

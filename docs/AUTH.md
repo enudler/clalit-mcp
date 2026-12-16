@@ -98,6 +98,6 @@ Portal session TTL was **not measured** in live validation. Default soft idle hi
 
 `GET /OnlineWeb/ServicesForAll/RefreshSession.aspx` was observed returning small HTML. Optional CLI: `clalit-mcp refresh-session`. Use sparingly; it does not replace login and must not be used to probe Imperva.
 
-## Owner scope
+## Whose record
 
-The portal HTML may include family slider fields (`FamilySliderControl21$au` / `$cu`). The client **never** posts a member switch. Detail refs must come from the owner's own `LabsTestList.aspx` links only.
+Every signed-in page carries the family tabs (`FamilySliderControl21$au` / `$cu`). A call selects the member it names (the signed-in person when it names none) before it reads, and checks the portal switched; readers still leave both fields out of their own postbacks. Detail refs must come from that member's own list pages, and the MCP server opens a ref only for the member it was listed for.

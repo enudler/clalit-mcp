@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/netanelavr/clalit-mcp.git",
+    "url": "git+https://github.com/enudler/clalit-mcp.git",
     "directory": "packages/core"
   },
   "engines": {

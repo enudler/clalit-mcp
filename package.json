@@ -16,6 +16,9 @@
   ],
   "license": "MIT",
   "author": "Netanel Avraham (https://github.com/netanelavr)",
+  "contributors": [
+    "enudler (https://github.com/enudler)"
+  ],
   "homepage": "https://github.com/enudler/clalit-mcp#readme",
   "bugs": {
     "url": "https://github.com/enudler/clalit-mcp/issues"

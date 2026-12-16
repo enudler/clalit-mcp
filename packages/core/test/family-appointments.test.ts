@@ -13,9 +13,12 @@ const tab = (i: number, name: string, selected: boolean): string =>
  * A portal with a parent and two children. `switches` says whether a tab click
  * takes; `greets` is who the appointments application says it opened for.
  */
-function portal(options: { switches?: boolean; greets?: string; slotLink?: string } = {}) {
+function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean } = {}) {
   const names = ["Parent", "Kid", "Other"];
   let selected = 0;
+  let visit = options.visit ?? false;
+  const visitHtml = `<li class="visit"><span class="visitDateTime">21.12.2026</span><span class="visitDateTime">17:10</span><span class="doctorName">Dr A</span><a class="cancelVisitButton" data-action-link="/Zimunet/Visit/ShowCancelVisit/v1"></a></li>`;
+  const json = (data: unknown) => new Response(JSON.stringify({ errorType: 0, data }), { headers: { "content-type": "application/json" } });
   const requests: string[] = [];
   const page = (): string =>
     `<form><input type="hidden" name="__VIEWSTATE" value="v" /><input type="hidden" name="fs$au" value="a0" /><input type="hidden" name="fs$cu" value="a${selected}" /><ul id="PersonsList">${names.map((n, i) => tab(i, n, i === selected)).join("")}</ul></form>`;
@@ -35,13 +38,18 @@ function portal(options: { switches?: boolean; greets?: string; slotLink?: strin
       if (url.pathname.endsWith("TamuzTransfer.aspx")) return html("<html></html>");
       if (url.pathname.endsWith("TamuzTransferContentByService.aspx")) return html(`<form action="/Zimunet/Visits/Login" method="post"><input name="Parameters" value="p" /></form>`);
       if (url.pathname === "/Zimunet/Visits/Login") return new Response("", { status: 302, headers: { location: "/Zimunet/" } });
-      if (url.pathname === "/Zimunet/") return html(`<h2 class="greeting"><span>${options.greets ?? names[selected]}</span>, hello</h2><div id="futureVisitsSection"></div>`);
+      if (url.pathname === "/Zimunet/") return html(`<h2 class="greeting"><span>${options.greets ?? names[selected]}</span>, hello</h2><div id="futureVisitsSection"><ul>${visit ? visitHtml : ""}</ul></div>`);
+      if (url.pathname === "/Zimunet/Visit/ShowCancelVisit/v1") return json(`<div id="visitSummary">Dr A 21.12.2026 17:10</div><a id="cancelVisitButtonOk" data-action-link="/Zimunet/Visit/Cancel/v1"></a>`);
+      if (url.pathname === "/Zimunet/Visit/Cancel/v1") {
+        if (options.cancelTakes !== false) visit = false;
+        return json({});
+      }
       if (url.pathname === "/Zimunet/AvailableVisit/Family/Family") {
         return html(
-          `<div id="diaryName">Family</div><div id="queues"><header>day 21.12.2026</header><ul><li data-doctor-license="1"><span> 17:10</span><span class="doctorName">Dr A</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li></ul></div><script>z.init({ AvailableVisits: { availableDays: ['21.12.2026'], visitId: '0', professionType: 'Family' } })</script>`,
+          `<div id="diaryName">Family</div><div id="queues"><header>day 21.12.2026</header><ul><li data-doctor-license="1"><span> 17:10</span><span class="doctorName">Dr A</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li>${options.secondDoctor ? `<li data-doctor-license="2"><span> 17:10</span><span class="doctorName">Dr B</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li>` : ""}</ul></div><script>z.init({ AvailableVisits: { availableDays: ['21.12.2026'], visitId: '0', professionType: 'Family' } })</script>`,
         );
       }
-      return new Response(JSON.stringify({ errorType: 0, data: {} }), { headers: { "content-type": "application/json" } });
+      return json({});
     },
   } as unknown as ClalitTransport;
   return { transport, requests, selected: () => names[selected] };
@@ -80,6 +88,13 @@ describe("family member selection", () => {
     await Promise.all([work("Kid"), work("Other")]);
     expect(order).toEqual(["start Kid", "end Kid", "start Other", "end Other"]);
   });
+
+  test("a call made inside a run joins it for the same member, and is refused for another", async () => {
+    const family = new FamilyScope(portal().transport);
+    expect(await family.run("Kid", () => family.run("Kid", async (name) => name))).toBe("Kid");
+    await expect(family.run("Kid", () => family.run("Other", async (name) => name))).rejects.toThrow(/cannot start a call for another/);
+    expect(await family.run("Other", async (name) => name)).toBe("Other");
+  });
 });
 
 describe("appointments", () => {
@@ -111,6 +126,41 @@ describe("appointments", () => {
     const p = portal();
     await expect(appointments(p).book("Kid", { kind: "family" }, booking, true, "for Kid | Dr B | 21.12.2026 17:10 | clinic")).rejects.toThrow(/changed since the preview/);
     expect(creates(p)).toEqual([]);
+  });
+
+  test("does not follow a slot link that would move an existing visit", async () => {
+    const p = portal({ slotLink: "/Zimunet/AvailableVisit/Create/abc?currentVisitId=11111111-1111-1111-1111-111111111111" });
+    await expect(appointments(p).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/change to an existing visit/);
+    expect(creates(p)).toEqual([]);
+  });
+
+  test("asks which doctor when several have the slot", async () => {
+    const p = portal({ secondDoctor: true });
+    await expect(appointments(p).book("Kid", { kind: "family" }, booking, false)).rejects.toThrow(/Several doctors.*Dr A, Dr B/);
+    expect((await appointments(p).book("Kid", { kind: "family" }, { ...booking, doctor: "Dr B" }, false)).summary).toContain("Dr B");
+  });
+
+  test("refuses a booking onto a time that already has a visit", async () => {
+    const p = portal({ visit: true });
+    await expect(appointments(p).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/already a visit/);
+    expect(creates(p)).toEqual([]);
+  });
+
+  test("a cancel preview sends nothing; the confirmed cancel does, once the visit still reads the same", async () => {
+    const p = portal({ visit: true });
+    const preview = await appointments(p).cancel("Kid", booking, false);
+    expect(preview).toMatchObject({ done: false, member: "Kid", summary: "for Kid | Dr A 21.12.2026 17:10" });
+    expect(creates(p)).toEqual([]);
+    await expect(appointments(p).cancel("Kid", booking, true, "for Kid | Dr B 21.12.2026 17:10")).rejects.toThrow(/changed since the preview/);
+    expect(creates(p)).toEqual([]);
+    expect(await appointments(p).cancel("Kid", booking, true, preview.summary)).toMatchObject({ done: true });
+    expect(creates(p)).toEqual(["GET /Zimunet/Visit/Cancel/v1"]);
+    await expect(appointments(p).cancel("Kid", booking, false)).rejects.toThrow(/No upcoming visit/);
+  });
+
+  test("reports a cancel the portal still lists afterwards as not done", async () => {
+    const p = portal({ visit: true, cancelTakes: false });
+    await expect(appointments(p).cancel("Kid", booking, true)).rejects.toThrow(/still listed/);
   });
 
   test("reports a booking the portal does not list afterwards as not done", async () => {

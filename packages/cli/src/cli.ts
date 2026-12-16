@@ -37,15 +37,25 @@ async function requireClient() {
     return undefined;
   }
   const client = await connect(session);
-  // The portal remembers the last family member selected, so a run starts by selecting its own.
+  const member = flag(process.argv, "member");
   try {
-    await client.asMember(flag(process.argv, "member"), async () => undefined);
+    await client.asMember(member, async () => undefined);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     return undefined;
   }
-  return client;
+  // The selection is portal session state that a running MCP server shares and changes, so every read selects its member again.
+  return new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as unknown;
+      if (typeof value !== "function") return value;
+      if (SESSION_CALLS.has(String(prop))) return value.bind(target);
+      return (...args: unknown[]) => target.asMember(member, () => value.apply(target, args));
+    },
+  });
 }
+
+const SESSION_CALLS = new Set(["asMember", "familyMembers", "exportSession", "refreshSession", "checkSession"]);
 
 export async function runCli(args: string[]): Promise<number> {
   const [cmd, ...rest] = args;

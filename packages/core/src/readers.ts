@@ -680,7 +680,7 @@ export class ClalitReaders {
     if (!link) throw new ParseError("INVALID_REF", "A hospital lab result needs the row's link, or its hospital and test number.");
     const url = new URL(link, PORTAL_ORIGIN);
     if (url.origin !== PORTAL_ORIGIN || !/^\/OnlineWeb\/Services\/HospitalsLabs\/HospitalsLabTestDetails\.aspx$/i.test(url.pathname)) {
-      throw new OwnerScopeError("Only a hospital lab result page linked from the owner's own list may be read.");
+      throw new OwnerScopeError("Only a hospital lab result page linked from the member's own list may be read.");
     }
     const s = url.searchParams.get("s") ?? "";
     const d = url.searchParams.get("d") ?? "";

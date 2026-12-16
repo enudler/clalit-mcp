@@ -30,6 +30,7 @@ import {
   prescriptionIssueStatusSchema,
   refSchema,
   getClient,
+  withClient,
 } from "./tools.js";
 import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool } from "./appointment-tools.js";
 
@@ -40,7 +41,7 @@ const INSTRUCTIONS = [
   "Never invent portal query params. To act for a family member (a child), pass `member` with a first name from list_family_members; omit it for the signed-in person.",
   "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat.",
   "Sign-in is interactive CAPTCHA+SMS on the user's machine; Imperva blocks datacenter IPs.",
-  "Preserve Hebrew source text, units, ranges, and dates. Lab PDFs are original bytes; prescription/lab-order PDFs are out of scope.",
+  "Preserve Hebrew source text, units, ranges, and dates.",
   "Lab PDFs, document PDFs, imaging reports and referrals are original bytes; prescription/lab-order PDFs are out of scope.",
 ].join(" ");
 
@@ -212,7 +213,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
         inputSchema: {
           type: "object",
           properties: {
-            link: { type: "string", description: "The row's link (HospitalsLabTestDetails.aspx?s&d&h); it expires with the list's render." },
+            link: { type: "string", description: "One of the row's `links`, passed as it is; it expires with the list's render." },
             hospital: { type: "string", description: "The row's context.value (hospital option): with testNumber, the search is replayed and the row's fresh link followed." },
             testNumber: { type: "string", description: "The row's מספר הבדיקה." },
             date: { type: "string", description: "The row's date (dd.MM.yyyy), when there is no test number." },
@@ -264,9 +265,9 @@ export function createMcpServer(extra?: ExtraTools): Server {
 async function callReaderTool(name: string, raw: Record<string, unknown>): Promise<unknown> {
   const { member, ...args } = raw;
   if (member !== undefined && typeof member !== "string") throw new Error("member must be a first name.");
-  if (typeof args.ref === "string") args.ref = unsealRef(args.ref, member);
+  for (const key of SEALED_ARGS) if (typeof args[key] === "string") args[key] = unsealRef(args[key], member);
   const client = await getClient();
-  return client.asMember(member, async () => {
+  return withClient(client, () => client.asMember(member, async () => {
     let result: unknown;
     if (name === "list_labs") result = await listLabsTool(listLabsSchema.parse(args));
     else if (name === "get_lab_result") result = await getLabResultTool(refSchema.parse(args));
@@ -287,19 +288,26 @@ async function callReaderTool(name: string, raw: Record<string, unknown>): Promi
     else if (name === "get_hospital_lab_result") result = await getHospitalLabResultTool(hospitalLabLinkSchema.parse(args));
     else throw new Error(`Unknown tool: ${name}`);
     return sealRefs(result, member);
-  });
+  }));
 }
 
+const SEALED_ARGS = ["ref", "link"] as const;
+
 /**
- * A ref leaves this server sealed with the member it was listed for, and is
- * opened only for a call that names the same member: a ref is a handle to one
- * person's record, and the portal would otherwise follow it for whoever is selected.
+ * A ref or a row link leaves this server sealed with the member it was listed
+ * for, and is opened only for a call that names the same member: it is a handle to
+ * one person's record, and the portal would otherwise follow it for whoever is selected.
  */
 export function sealRefs(value: unknown, member: string | undefined): unknown {
   if (Array.isArray(value)) return value.map((v) => sealRefs(v, member));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [k, k === "ref" && typeof v === "string" ? signRef(JSON.stringify([member ?? "", v])) : sealRefs(v, member)]),
+    Object.entries(value).map(([k, v]) => {
+      const seal = (handle: string): string => signRef(JSON.stringify([member ?? "", handle]));
+      if (k === "ref" && typeof v === "string") return [k, seal(v)];
+      if (k === "links" && Array.isArray(v)) return [k, v.map((link) => (typeof link === "string" ? seal(link) : link))];
+      return [k, sealRefs(v, member)];
+    }),
   );
 }
 

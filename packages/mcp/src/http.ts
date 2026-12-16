@@ -32,6 +32,6 @@ export function mcpHandler(token: string, session: SessionManager): RequestListe
 export async function startHttpServer(): Promise<void> {
   const port = Number(process.env.CLALIT_MCP_PORT || 3000);
   const handler = mcpHandler(process.env.CLALIT_MCP_TOKEN ?? "", await startSession());
-  createServer(handler).listen(port, process.env.CLALIT_MCP_HOST || "0.0.0.0", () => console.error(`[clalit-mcp] MCP over HTTP on port ${port}`));
+  createServer(handler).listen(port, process.env.CLALIT_MCP_HOST || "127.0.0.1", () => console.error(`[clalit-mcp] MCP over HTTP on port ${port}`));
   await new Promise(() => undefined);
 }

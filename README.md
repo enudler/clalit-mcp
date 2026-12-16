@@ -19,13 +19,13 @@ Copy and paste this to your agent:
 ```
 Read my Clalit lab results from the last year and summarize anything out of range, then list my active prescriptions.
 
-https://raw.githubusercontent.com/netanelavr/clalit-mcp/main/skills/clalit-mcp/SKILL.md
+https://raw.githubusercontent.com/enudler/clalit-mcp/main/skills/clalit-mcp/SKILL.md
 ```
 
 Or install the skill locally:
 
 ```sh
-npx skills add netanelavr/clalit-mcp
+npx skills add enudler/clalit-mcp
 ```
 
 ## Terms of use
@@ -124,7 +124,7 @@ Find your node path with `which node`. Quit Claude fully (Cmd+Q) and reopen.
 
 ### Signing in from the assistant
 
-A session made with `login` is picked up. Without one, the tools answer with a link to a sign-in page the server serves itself on `http://localhost:8765/` (`clalit_login` returns the same link): open it, pick how long to stay signed in (1 hour to 1 week), and enter the ID, the CAPTCHA and the SMS code there — only ever on that page, never in the chat. While the server runs it keeps the session alive and signs out at the end of the length you picked ([docs/MCP.md](docs/MCP.md)).
+A session made with `login` is picked up. Without one, the tools answer with a link to a sign-in page the server serves itself on `http://localhost:8765/` (`clalit_login` returns the same link): open it, pick how long to stay signed in (1 hour to 1 week, or as long as Clalit allows; `CLALIT_SESSION_LENGTH` sets the choice offered first, 1 day unless set), and enter the ID, the CAPTCHA and the SMS code there — only ever on that page, never in the chat. While the server runs it keeps the session alive and signs out at the end of the length you picked ([docs/MCP.md](docs/MCP.md)).
 
 ### Tools
 

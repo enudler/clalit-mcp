@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ClalitClient } from "@clalit/core";
 import { appointmentTools, callAppointmentTool } from "../src/appointment-tools.js";
 import { setClientSource } from "../src/tools.js";
@@ -10,6 +10,10 @@ describe("book_appointment confirmation", () => {
     ({
       appointments: {
         book: async (_member: unknown, _target: unknown, _request: unknown, execute: boolean) => {
+          calls.push(execute);
+          return { done: execute, summary: "s" };
+        },
+        cancel: async (_member: unknown, _selector: unknown, execute: boolean) => {
           calls.push(execute);
           return { done: execute, summary: "s" };
         },
@@ -40,6 +44,24 @@ describe("book_appointment confirmation", () => {
     process.env.CLALIT_ALLOW_BOOKING = "1";
     expect(appointmentTools().find((t) => t.name === "book_appointment")?.annotations?.destructiveHint).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  test("a code is refused after ten minutes", async () => {
+    const { confirmation } = await book();
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+    await expect(book({ confirmation })).rejects.toThrow(/expired/);
+    now.mockRestore();
+    expect(calls).toEqual([false]);
+  });
+
+  test("a booking's code does not cancel, and cancelling takes its own preview", async () => {
+    const cancel = (extra: Record<string, unknown> = {}) =>
+      callAppointmentTool("cancel_appointment", { member: "Kid", date: "21.12.2026", time: "17:10", ...extra }) as Promise<{ confirmation?: string }>;
+    const booked = (await book()).confirmation;
+    await expect(cancel({ confirmation: booked })).rejects.toThrow(/different arguments/);
+    const { confirmation } = await cancel();
+    await cancel({ confirmation });
+    expect(calls).toEqual([false, false, true]);
   });
 
   test("a made-up code books nothing", async () => {

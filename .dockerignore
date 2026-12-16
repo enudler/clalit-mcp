@@ -3,3 +3,14 @@ node_modules
 private
 .env
 *.log
+session.json
+pending-login.json
+*.cookies
+.cookies
+.config-clalit
+captures
+exports
+health-exports
+medical-exports
+*.pdf
+*.har

@@ -15,7 +15,7 @@
 9. `get_document`: required `ref` from `list_documents`; returns a base64 PDF
 10. `list_records`: required `source` (`diagnoses`, `sensitivities`, `chronic_medications`, `medicines_purchased`, `medication_approvals`, `imaging_clinics`, `imaging_hospitals`, `imaging_external`, `hospital_visits`, `hospital_labs`, `referrals`, `appointments`, `recommendations`, `vaccinations`, `blood_type`), optional `fromDate` / `toDate`; rows keyed by the portal's Hebrew headers (the API-backed sources by the portal's field names)
 11. `get_record_document`: required `ref` from `list_records` (imaging reports, referrals); returns a base64 PDF
-12. `get_hospital_lab_result`: required `link` and the row's `hospital` (its `context.value`) from a `hospital_labs` row; the draw's analytes
+12. `get_hospital_lab_result`: one of a `hospital_labs` row's `links` as `link`, or the row's `hospital` (its `context.value`) with `testNumber` or `date`; the draw's analytes
 13. `clalit_login`: the sign-in link, or the status when already signed in
 14. `clalit_session_status`: `state` (`signed_in`, `signed_out`, `expired`), `signedInAt`, `endsAt`, `lastCheckedAt`, `lastError`, and `signInUrl` when not signed in
 15. `clalit_logout`: forgets the saved session
@@ -24,13 +24,15 @@
 
 The server starts a small page on `CLALIT_LOGIN_HOST:CLALIT_LOGIN_PORT` (default `127.0.0.1:8765`) the first time someone needs to sign in. The page:
 
-- asks how long the session should last (1 hour to 1 week, or as long as Clalit allows, which is the default);
+- asks how long the session should last (1 hour to 1 week, or as long as Clalit allows). `CLALIT_SESSION_LENGTH` (`1h`, `6h`, `12h`, `1d`, `2d`, `1w`, `max`) sets the choice offered first and the length of a session made with the CLI; it is `1d` unless set;
 - then runs the same ID, CAPTCHA and SMS code steps as `login` in the CLI ([AUTH.md](AUTH.md));
 - shows the session's state afterwards, with "Sign in again" and "Sign out".
 
-It answers only to `localhost`, `127.0.0.1` and the host in `CLALIT_LOGIN_URL`, and every form carries a per-process token, so another website cannot drive it from your browser. Anyone who can open the page can sign in or out, so keep it on loopback, or behind your own authentication when hosted ([HOSTING.md](HOSTING.md)).
+It answers only to loopback names (`localhost`, `127.0.0.1`), or, when `CLALIT_LOGIN_URL` is set, only to the host in that URL, and every form carries a per-process token, so another website cannot drive it from your browser. Anyone who can open the page can sign in or out, so keep it on loopback, or behind your own authentication when hosted ([HOSTING.md](HOSTING.md)).
 
 A session made with the CLI (`login` or `login --browser`) is picked up too: the server and the CLI share the session file.
+
+They also share the portal's choice of family member, which is one per session. Each call selects its member first and calls inside one process wait for each other, but the CLI and a running server do not wait for each other: do not run CLI reads or an `export` while the server is answering calls, or a read can land on the member the other one just selected.
 
 ## Keep-alive
 

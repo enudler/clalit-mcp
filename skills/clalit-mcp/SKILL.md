@@ -28,7 +28,7 @@ Every command below is run from the repo root:
 npx tsx packages/cli/src/main.ts help
 ```
 
-`npx skills add netanelavr/clalit-mcp` installs this skill for Cursor, Claude Code, Codex, and other agents that support skills.
+`npx skills add enudler/clalit-mcp` installs this skill for Cursor, Claude Code, Codex, and other agents that support skills.
 
 ## Login
 
@@ -97,4 +97,4 @@ Every record is real medical data. Anything you send to a model becomes part of 
 
 Never paste ID numbers, cookies, session files, SMS codes, captcha images, lab PDFs, or HAR files into GitHub issues. Prefer a PR with a **sanitized** HTML fixture.
 
-Security: see the repo [SECURITY.md](https://github.com/netanelavr/clalit-mcp/blob/main/SECURITY.md).
+Security: see the repo [SECURITY.md](https://github.com/enudler/clalit-mcp/blob/main/SECURITY.md).

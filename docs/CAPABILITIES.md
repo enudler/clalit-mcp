@@ -19,7 +19,6 @@
 | Export everything to a folder (documents and records included) | `export` | — | `exportAll(client, sink)` |
 | Sign in / status / sign out | `login` / `logout` | `clalit_login` / `clalit_session_status` / `clalit_logout` | n/a |
 | Map the portal's pages (value-free) | `tools/sitemap.mts` | — | n/a |
-
 | Family members the account can act for | — | `list_family_members`; `member` on every tool | `familyMembers()`, `asMember(member, fn)` |
 | Upcoming appointments (appointments application) | — | `list_appointments` | `appointments.list(member)` |
 | Specialist professions, doctor search | — | `list_specializations`, `search_doctors` | `appointments.specializations()`, `.searchDoctors()` |

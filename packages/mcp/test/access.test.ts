@@ -72,13 +72,16 @@ describe("ref tokens", () => {
   });
 
   test("a ref opens only for the family member it was listed for", () => {
-    const listed = sealRefs({ rows: [{ ref: "/kid-doc", next: [{ arguments: { ref: "/kid-doc" } }] }] }, "Kid") as {
-      rows: { ref: string; next: { arguments: { ref: string } }[] }[];
+    const listed = sealRefs({ rows: [{ ref: "/kid-doc", links: ["/kid-lab"], next: [{ arguments: { ref: "/kid-doc" } }] }] }, "Kid") as {
+      rows: { ref: string; links: string[]; next: { arguments: { ref: string } }[] }[];
     };
     const sealed = listed.rows[0]!.ref;
     expect(sealed).not.toContain("/kid-doc");
     expect(unsealRef(sealed, "Kid")).toBe("/kid-doc");
     expect(unsealRef(listed.rows[0]!.next[0]!.arguments.ref, "Kid")).toBe("/kid-doc");
+    expect(unsealRef(listed.rows[0]!.links[0]!, "Kid")).toBe("/kid-lab");
+    expect(() => unsealRef(listed.rows[0]!.links[0]!, "Other")).toThrow(/listed for Kid/);
+    expect(() => unsealRef("/kid-lab", "Kid")).toThrow(/not issued/);
     expect(() => unsealRef(sealed, undefined)).toThrow(/listed for Kid/);
     expect(() => unsealRef(sealed, "Other")).toThrow(/listed for Kid/);
 

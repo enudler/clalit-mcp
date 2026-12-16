@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as cheerio from "cheerio";
 import { PORTAL_ORIGIN } from "./constants.js";
 import { ClalitError } from "./errors.js";
@@ -52,12 +53,22 @@ export class FamilyScope {
   // ponytail: serialized within this process only. One server per session; a lock file in the config dir if a second process ever shares it.
   #queue: Promise<unknown> = Promise.resolve();
   #owner: string | undefined;
+  readonly #running = new AsyncLocalStorage<{ member: string | undefined; selected: string | undefined }>();
 
   constructor(private readonly transport: ClalitTransport) {}
 
   /** Runs `fn` with `member` selected (the signed-in person when omitted). `fn` gets the selected first name. */
   run<T>(member: string | undefined, fn: (selected: string | undefined) => Promise<T>): Promise<T> {
-    const next = this.#queue.then(async () => fn(await this.#select(member)));
+    // A call made from inside a run (an export reading a detail while it lists) is part of that run: queueing it would wait on itself.
+    const outer = this.#running.getStore();
+    if (outer) {
+      if (outer.member !== member) return Promise.reject(new FamilyError("A call for one family member cannot start a call for another."));
+      return fn(outer.selected);
+    }
+    const next = this.#queue.then(async () => {
+      const selected = await this.#select(member);
+      return this.#running.run({ member, selected }, () => fn(selected));
+    });
     this.#queue = next.catch(() => undefined);
     return next;
   }

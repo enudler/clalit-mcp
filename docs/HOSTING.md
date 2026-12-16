@@ -45,10 +45,33 @@ The bearer tokens decide who may call the tools. The Clalit session decides whos
 
 For a second person, run a second copy with its own `CLALIT_CONFIG_DIR`, its own tokens and its own sign-in host, limited to them. The stdio server cannot tell which client is calling, so one copy per account is also what keeps one account's records out of another's session.
 
-## Image
+## Built-in HTTP mode (container)
 
-This repository publishes no container image. To run the stdio server in a container, build one from a Node 22 image with the packages installed and Playwright's Chromium for the sign-in page (`npx playwright install --with-deps chromium`), run it with `docker run -i`, and set `CLALIT_LOGIN_HOST=0.0.0.0` behind your proxy as above.
+`clalit-mcp mcp --http` serves the same tools without a stdio proxy. `Dockerfile` and `compose.yaml` run it; `.env.example` lists the settings. No image is published: the compose file builds one.
 
-## Built-in HTTP mode
+```
+gateway or MCP client ──Bearer token──► http://clalit-mcp:3000/mcp   (private Docker network, no published port)
+browser ──access proxy (your own sign-in)──► reverse proxy ──► clalit-mcp:8765   (sign-in page)
+```
 
-`clalit-mcp mcp --http` serves the same tools at `POST /mcp` (port `CLALIT_MCP_PORT`, default 3000) and needs `Authorization: Bearer $CLALIT_MCP_TOKEN` (32+ characters). It is stateless, so a gateway can call it without an MCP session id. Keep the port on a private network; `Dockerfile` and `compose.yaml` are an example stack that does this, with the sign-in page on its own host name behind an access proxy.
+1. `cp .env.example .env`, then set:
+   - `CLALIT_MCP_TOKEN`: the bearer token, 32 characters or more (`openssl rand -hex 32`). The server does not start without it.
+   - `CLALIT_LOGIN_DOMAIN`: the host name your reverse proxy serves the sign-in page on. The page answers to that host name only.
+   - `CLALIT_ALLOW_BOOKING` and `CLALIT_SESSION_LENGTH` if you want other than the defaults (booking off, 1 day).
+2. `docker compose up -d --build`, on a residential connection.
+3. Point the gateway at `http://clalit-mcp:3000/mcp` with `Authorization: Bearer <CLALIT_MCP_TOKEN>`. It is `POST` only and stateless, so a gateway can call it without an MCP session id.
+4. Open `https://<CLALIT_LOGIN_DOMAIN>/` and sign in.
+
+What the example compose file assumes, and what you must supply:
+
+- **An external Docker network** (`proxy-network`) shared with your reverse proxy and gateway. The stack publishes no port: nothing reaches `:3000` or `:8765` except through that network. Outside a container the server listens on `127.0.0.1`; set `CLALIT_MCP_HOST` to change that.
+- **Traefik**, through the labels. They use the plain `web` entrypoint, which fits a tunnel that ends TLS in front of Traefik. Without one, switch to your TLS entrypoint.
+- **Access control in front of the sign-in page. This is required and the stack does not provide it.** The page has no login of its own: whoever can open it can sign everyone out, start a sign-in, or sign in with their own ID, after which every token holder reads that account. Put forward authentication or an access proxy (limited to you) on that route before exposing it.
+
+### Booking
+
+`book_appointment` and `cancel_appointment` exist only with `CLALIT_ALLOW_BOOKING=1`. Each takes a preview call and then a call with a one-time code, but the code passes through the model: text in a document or a portal page could talk a model into previewing and confirming on its own. The real barrier is the client's approval prompt, so turn booking on only where the client or gateway asks the user before running these two tools (they are marked destructive), and never where tools are auto-approved.
+
+### The token and the session
+
+A leaked token reads the signed-in account, and its linked family members, for as long as the session lives. Keep `CLALIT_SESSION_LENGTH` short unless you accept that (`max` asks for as long as Clalit allows).

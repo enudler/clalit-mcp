@@ -1,8 +1,8 @@
 {
   "name": "clalit-mcp",
   "owner": {
-    "name": "Netanel Avraham",
-    "url": "https://github.com/netanelavr"
+    "name": "enudler",
+    "url": "https://github.com/enudler"
   },
   "description": "Read Clalit Health Services records for you and your linked family members.",
   "plugins": [

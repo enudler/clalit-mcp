@@ -50,7 +50,10 @@ export const SESSION_LENGTHS: Record<string, [string, number]> = {
   // How long the portal lets a pinged session live is not known; this lets it decide.
   max: ["as long as Clalit allows", 365 * 24 * 3_600_000],
 };
-export const DEFAULT_SESSION_LENGTH = "max";
+export const DEFAULT_SESSION_LENGTH = process.env.CLALIT_SESSION_LENGTH || "1d";
+if (!Object.hasOwn(SESSION_LENGTHS, DEFAULT_SESSION_LENGTH)) {
+  throw new Error(`CLALIT_SESSION_LENGTH must be one of: ${Object.keys(SESSION_LENGTHS).join(", ")}.`);
+}
 
 function signInForm(csrf: string, label: string, secondary: boolean): string {
   const options = Object.entries(SESSION_LENGTHS)

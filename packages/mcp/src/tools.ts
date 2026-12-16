@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, type ClalitClient } from "@clalit/core";
 import { loadSession } from "@clalit/cli/store";
 import { z } from "zod";
@@ -28,8 +29,16 @@ export function setClientSource(source: () => Promise<ClalitClient>): void {
   clientSource = source;
 }
 
+const selectedClient = new AsyncLocalStorage<ClalitClient>();
+
+/** Runs `fn` with `client` as what `getClient` answers: a new sign-in midway must not move a call to a session with another member selected. */
+export function withClient<T>(client: ClalitClient, fn: () => Promise<T>): Promise<T> {
+  return selectedClient.run(client, fn);
+}
+
 export function getClient(): Promise<ClalitClient> {
-  return clientSource();
+  const selected = selectedClient.getStore();
+  return selected ? Promise.resolve(selected) : clientSource();
 }
 
 async function clientFromSessionFile(): Promise<ClalitClient> {
@@ -320,7 +329,7 @@ export async function getRecordDocumentTool(args: z.infer<typeof recordRefSchema
 }
 
 export const hospitalLabLinkSchema = z.object({
-  link: z.string().optional().describe("A hospital_labs row's link from list_records (HospitalsLabTestDetails.aspx?s&d&h). Never invent one."),
+  link: z.string().optional().describe("One of a hospital_labs row's `links` from list_records, passed as it is. Never invent one."),
   hospital: z.string().optional().describe("The row's context.value from list_records (the hospital option). With testNumber, the search is replayed and the row's fresh link followed — links expire with each render of the list."),
   testNumber: z.string().optional().describe("The row's מספר הבדיקה field from list_records."),
   date: z.string().optional().describe("The row's date (dd.MM.yyyy), when there is no test number."),

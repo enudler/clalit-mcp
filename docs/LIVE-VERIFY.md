@@ -4,7 +4,7 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
 
 ## Checklist
 
-1. Clone `https://github.com/netanelavr/clalit-mcp`, `npm install`, `npm test` (all offline tests green).
+1. Clone `https://github.com/enudler/clalit-mcp`, `npm install`, `npm test` (all offline tests green).
 2. On your own machine (home/residential network, normal browser already works for Clalit):
    ```sh
    npx tsx packages/cli/src/main.ts login
