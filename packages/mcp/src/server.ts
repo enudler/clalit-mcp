@@ -4,7 +4,7 @@ import {
   ListToolsRequestSchema,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { ALL_RECORD_SOURCES, DOCUMENT_SOURCES, DOCUMENT_SOURCE_IDS, PACKAGE_VERSION, RECORD_SOURCE_IDS } from "@clalit/core";
+import { ALL_RECORD_SOURCES, DOCUMENT_SOURCES, DOCUMENT_SOURCE_IDS, PACKAGE_VERSION, RECORD_SOURCE_IDS, openRef, signRef } from "@clalit/core";
 import {
   documentRefSchema,
   getDocumentTool,
@@ -66,7 +66,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_labs",
         description:
-          "List the authenticated owner's Clalit laboratory history (LabsTestList.aspx), walking every pager page.",
+          "List the member's Clalit laboratory history (LabsTestList.aspx), walking every pager page.",
         inputSchema: {
           type: "object",
           properties: {
@@ -102,7 +102,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_prescriptions",
         description:
-          "List the authenticated owner's prescriptions / מרשמים (PatientPrescriptionsex.aspx).",
+          "List the member's prescriptions / מרשמים (PatientPrescriptionsex.aspx).",
         inputSchema: {
           type: "object",
           properties: {
@@ -141,7 +141,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_lab_orders",
         description:
-          "List the authenticated owner's lab orders / הפניות לבדיקות מעבדה (LabOrderList.aspx). General referrals are list_records with source referrals.",
+          "List the member's lab orders / הפניות לבדיקות מעבדה (LabOrderList.aspx). General referrals are list_records with source referrals.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -162,7 +162,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_documents",
         description:
-          "List the authenticated owner's PDF documents from one portal source, searching its full date range by default.",
+          "List the member's PDF documents from one portal source, searching its full date range by default.",
         inputSchema: {
           type: "object",
           properties: {
@@ -191,7 +191,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_records",
         description:
-          "List one record source for the authenticated owner: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys.",
+          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys.",
         inputSchema: {
           type: "object",
           properties: {
@@ -264,6 +264,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
 async function callReaderTool(name: string, raw: Record<string, unknown>): Promise<unknown> {
   const { member, ...args } = raw;
   if (member !== undefined && typeof member !== "string") throw new Error("member must be a first name.");
+  if (typeof args.ref === "string") args.ref = unsealRef(args.ref, member);
   const client = await getClient();
   return client.asMember(member, async () => {
     let result: unknown;
@@ -285,6 +286,27 @@ async function callReaderTool(name: string, raw: Record<string, unknown>): Promi
     else if (name === "get_record_document") result = await getRecordDocumentTool(recordRefSchema.parse(args));
     else if (name === "get_hospital_lab_result") result = await getHospitalLabResultTool(hospitalLabLinkSchema.parse(args));
     else throw new Error(`Unknown tool: ${name}`);
-    return result;
+    return sealRefs(result, member);
   });
+}
+
+/**
+ * A ref leaves this server sealed with the member it was listed for, and is
+ * opened only for a call that names the same member: a ref is a handle to one
+ * person's record, and the portal would otherwise follow it for whoever is selected.
+ */
+function sealRefs(value: unknown, member: string | undefined): unknown {
+  if (Array.isArray(value)) return value.map((v) => sealRefs(v, member));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, k === "ref" && typeof v === "string" ? signRef(JSON.stringify([member ?? "", v])) : sealRefs(v, member)]),
+  );
+}
+
+function unsealRef(sealed: string, member: string | undefined): string {
+  const [listedFor, ref] = JSON.parse(openRef(sealed)) as [string, string];
+  if (listedFor !== (member ?? "")) {
+    throw new Error(`This ref was listed for ${listedFor || "the signed-in person"}. Call again with ${listedFor ? `member "${listedFor}"` : "no member"}.`);
+  }
+  return ref;
 }

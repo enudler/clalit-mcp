@@ -108,7 +108,7 @@ export async function listLabsTool(args: z.infer<typeof listLabsSchema>) {
         : [],
     })),
     guidance:
-      "Private owner lab list only. Preserve Hebrew labels, dates, and values. Do not invent refs. Family/linked-member switching is unsupported.",
+      "Lab list of the member the call names. Preserve Hebrew labels, dates, and values. Do not invent refs.",
   };
 }
 
@@ -170,7 +170,7 @@ export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptio
       })),
     })),
     guidance:
-      "Private owner prescriptions (מרשמים) only. Preserve Hebrew labels. Issue status is read-only — not a purchase. No PDF/print. Family switching unsupported.",
+      "Prescriptions (מרשמים) of the member the call names. Preserve Hebrew labels. Issue status is read-only — not a purchase. No PDF/print.",
   };
 }
 
@@ -208,7 +208,7 @@ export async function listLabOrdersTool() {
         : [],
     })),
     guidance:
-      "Lab orders (הפניות לבדיקות מעבדה) only — not MedicalReferrals.aspx. Preserve Hebrew labels. Do not invent ord refs. No PDF/print. Family switching unsupported.",
+      "Lab orders (הפניות לבדיקות מעבדה) only — not MedicalReferrals.aspx. Preserve Hebrew labels. Do not invent ord refs. No PDF/print.",
   };
 }
 
@@ -255,7 +255,7 @@ export async function listDocumentsTool(args: z.infer<typeof listDocumentsSchema
       next: [{ tool: "get_document", arguments: { ref: row.refToken } }],
     })),
     guidance:
-      "Private owner documents only. Preserve Hebrew labels and dates. Do not invent refs. Family switching unsupported.",
+      "Documents of the member the call names. Preserve Hebrew labels and dates. Do not invent refs.",
   };
 }
 
@@ -300,7 +300,7 @@ export async function listRecordsTool(args: z.infer<typeof listRecordsSchema>) {
       ...(row.refToken ? { ref: row.refToken, next: [{ tool: "get_record_document", arguments: { ref: row.refToken } }] } : {}),
     })),
     guidance:
-      "Rows as the portal shows them; keys are the portal's Hebrew column headers. Private owner records only. Do not invent refs. Family switching unsupported.",
+      "Rows as the portal shows them; keys are the portal's Hebrew column headers. Do not invent refs.",
   };
 }
 

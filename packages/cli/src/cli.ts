@@ -36,7 +36,10 @@ async function requireClient() {
     console.error("Not signed in. Run: clalit-mcp login");
     return undefined;
   }
-  return connect(session);
+  const client = await connect(session);
+  // The portal remembers the last family member selected, so a run starts by selecting its own.
+  await client.asMember(flag(process.argv, "member"), async () => undefined);
+  return client;
 }
 
 export async function runCli(args: string[]): Promise<number> {
