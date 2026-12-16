@@ -51,7 +51,7 @@ describe.skipIf(!canRun)("DevTools client (headless browser)", () => {
       if (alive(group)) process.kill(group, "SIGTERM");
       await until(() => !alive(group), 5000);
     }
-    for (const dir of profiles.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    for (const dir of profiles.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   });
   const profile = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "clalit-cdp-"));
