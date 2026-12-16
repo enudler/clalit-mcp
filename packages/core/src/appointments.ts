@@ -130,10 +130,10 @@ const pad = (date: string): string => {
   const m = DATE_RE.exec(date);
   return m ? `${m[1]!.padStart(2, "0")}.${m[2]!.padStart(2, "0")}.${m[3]}` : date;
 };
-/** The portal cuts long names short in lists, so either may be the prefix of the other. */
+/** The portal cuts long names short in lists, so either may be the start of the other. */
 const sameName = (a: string, b: string): boolean => {
   const x = text(a), y = text(b);
-  return x !== "" && y !== "" && (x.includes(y) || y.includes(x));
+  return x !== "" && y !== "" && (x.startsWith(y) || y.startsWith(x));
 };
 
 export function parseGreetingName(html: string): string {
@@ -307,11 +307,16 @@ export class ClalitAppointments {
     });
   }
 
-  /** Books one free slot. With `execute` false nothing is sent: the answer is what would be booked. */
-  book(member: string | undefined, target: SlotTarget, request: BookRequest, execute: boolean): Promise<ChangeResult> {
+  /**
+   * Books one free slot. With `execute` false nothing is sent: the answer is what would be booked.
+   * `shown` is the summary the user agreed to; a booking that would now read differently is not sent.
+   */
+  book(member: string | undefined, target: SlotTarget, request: BookRequest, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
-      await this.#enter(selected);
       const date = pad(request.date);
+      if (parseVisits(await this.#enter(selected)).some((v) => v.date === date && v.time === request.time)) {
+        throw new AppointmentError(`There is already a visit on ${date} at ${request.time}.`);
+      }
       const visitType = request.visitType ?? "clinic";
       const found = await this.#slots(target, date);
       const matches = found.slots.filter((s) => s.time === request.time && (!request.doctor || sameName(s.doctor, request.doctor)));
@@ -331,6 +336,10 @@ export class ClalitAppointments {
         visitType,
       ].filter(Boolean).join(" | ");
       if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
+      if (shown !== undefined && shown !== summary) throw new AppointmentError(`The slot changed since the preview. It would now be: ${summary}. Preview again.`);
+      // A slot link that names an existing visit would move that visit instead of adding one.
+      const moves = new URL(slot.link, PORTAL_ORIGIN).searchParams.get("currentVisitId");
+      if (moves && moves !== NO_VISIT) throw new AppointmentError("The portal offered this slot as a change to an existing visit. Nothing was booked.");
 
       let createLink = slot.link;
       if (!slot.direct) {
@@ -338,7 +347,7 @@ export class ClalitAppointments {
         const wanted = { clinic: /Regular|Clinic/i, phone: /Phone/i, video: /Video/i }[visitType];
         const $ = cheerio.load(String(dialog.data));
         const options = $("a[id*='VisitType_'][data-action-link]").map((_, a) => ({ id: $(a).attr("id")!, link: $(a).attr("data-action-link")! })).get();
-        const option = options.find((o) => wanted.test(o.id));
+        const option = options.find((o) => wanted.test(o.id.slice(o.id.indexOf("VisitType_"))));
         if (!option) throw new AppointmentError(`This slot is not offered as a ${visitType} visit. Offered: ${options.map((o) => o.id.replace(/^btn\w+?VisitType_/, "")).join(", ") || "none"}.`);
         createLink = option.link;
       } else if (visitType !== "clinic") {
@@ -356,7 +365,7 @@ export class ClalitAppointments {
   }
 
   /** Cancels one upcoming visit. With `execute` false nothing is sent: the answer is what would be cancelled. */
-  cancel(member: string | undefined, selector: VisitSelector, execute: boolean): Promise<ChangeResult> {
+  cancel(member: string | undefined, selector: VisitSelector, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
       const date = pad(selector.date);
       const matches = parseVisits(await this.#enter(selected)).filter(
@@ -371,9 +380,10 @@ export class ClalitAppointments {
       const confirm = $("#cancelVisitButtonOk").attr("data-action-link");
       if (!confirm) throw new ParseError("NO_CANCEL_BUTTON", "The portal's cancel dialog has no confirm button.");
       if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
+      if (shown !== undefined && shown !== summary) throw new AppointmentError(`The visit changed since the preview. It would now be: ${summary}. Preview again.`);
 
       const answer = await this.#ajax(this.#link(confirm, CANCEL_PATH));
-      const still = parseVisits(await this.#page(ZIMUNET_HOME)).some((v) => v.date === date && v.time === selector.time);
+      const still = parseVisits(await this.#page(ZIMUNET_HOME)).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
       if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
       return { done: true, ...(selected ? { member: selected } : {}), summary };
     });

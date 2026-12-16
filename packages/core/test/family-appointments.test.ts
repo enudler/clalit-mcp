@@ -107,10 +107,25 @@ describe("appointments", () => {
     expect(creates(p)).toEqual([]);
   });
 
+  test("does not book when the slot no longer reads as the preview did", async () => {
+    const p = portal();
+    await expect(appointments(p).book("Kid", { kind: "family" }, booking, true, "for Kid | Dr B | 21.12.2026 17:10 | clinic")).rejects.toThrow(/changed since the preview/);
+    expect(creates(p)).toEqual([]);
+  });
+
   test("reports a booking the portal does not list afterwards as not done", async () => {
     const p = portal();
     await expect(appointments(p).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/No visit on 21.12.2026 at 17:10 is listed/);
     expect(creates(p)).toEqual(["GET /Zimunet/AvailableVisit/Create/abc"]);
+  });
+});
+
+describe("who is selected", () => {
+  test("a page without the family control is not taken for the owner's", async () => {
+    const transport = { request: async () => new Response("<html><body>temporary fault</body></html>", { headers: { "content-type": "text/html" } }) } as unknown as ClalitTransport;
+    let ran = false;
+    await expect(new FamilyScope(transport).run(undefined, async () => void (ran = true))).rejects.toThrow(/does not say which family member/);
+    expect(ran).toBe(false);
   });
 });
 

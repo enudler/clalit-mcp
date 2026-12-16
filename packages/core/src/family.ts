@@ -38,7 +38,9 @@ export function parseFamilyHtml(html: string): FamilyPage {
     .filter((m) => m.name && m.target);
   const au = $("input[name$='$au']").attr("value");
   const cu = $("input[name$='$cu']").attr("value");
-  return { members, ownerSelected: members.length === 0 || (au !== undefined && au === cu) };
+  // A page without the family control says nothing about who is selected, and must not read as "the owner is".
+  if (!au || !cu) throw new FamilyError("The portal page does not say which family member is selected.");
+  return { members, ownerSelected: au === cu };
 }
 
 /**
@@ -47,6 +49,7 @@ export function parseFamilyHtml(html: string): FamilyPage {
  * `run`, one at a time, and starts by making sure that member is the one selected.
  */
 export class FamilyScope {
+  // ponytail: serialized within this process only. One server per session; a lock file in the config dir if a second process ever shares it.
   #queue: Promise<unknown> = Promise.resolve();
   #owner: string | undefined;
 

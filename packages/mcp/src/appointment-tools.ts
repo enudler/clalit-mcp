@@ -53,24 +53,28 @@ function slotTarget(args: z.infer<typeof slotsSchema>): SlotTarget {
 }
 
 const CONFIRM_WINDOW_MS = 10 * 60_000;
-const pending = new Map<string, { request: string; expires: number }>();
+const pending = new Map<string, { request: string; summary: string; expires: number }>();
 
 /**
  * A booking or a cancellation takes two calls: the first sends nothing and
  * answers with what would change and a one-time code; the second, with the
- * same arguments and that code, does it. The code is tied to the arguments, so
- * what is carried out is what was shown.
+ * same arguments and that code, does it, and only if it would still read as
+ * the preview did. The code comes back through the model, so this guards
+ * against a slip, not against a model set on booking: that takes the host's
+ * own approval of these tools (they are marked destructive).
  */
 async function twoStep(
   args: { confirmation?: string | undefined },
-  run: (execute: boolean) => Promise<ChangeResult>,
+  run: (execute: boolean, shown?: string) => Promise<ChangeResult>,
 ): Promise<unknown> {
   const { confirmation, ...rest } = args;
   const request = JSON.stringify(rest);
   if (!confirmation) {
     const preview = await run(false);
     const code = randomBytes(8).toString("hex");
-    pending.set(code, { request, expires: Date.now() + CONFIRM_WINDOW_MS });
+    // Only the latest preview can be confirmed.
+    pending.clear();
+    pending.set(code, { request, summary: preview.summary, expires: Date.now() + CONFIRM_WINDOW_MS });
     return {
       data: preview,
       confirmation: code,
@@ -83,7 +87,7 @@ async function twoStep(
   if (!entry || entry.request !== request || entry.expires < Date.now()) {
     throw new Error("That confirmation is unknown, expired, or was given for different arguments. Call without confirmation to preview again.");
   }
-  return { data: await run(true) };
+  return { data: await run(true, entry.summary) };
 }
 
 const targetProperties = {
@@ -95,7 +99,18 @@ const targetProperties = {
 };
 const confirmationProperty = { type: "string", description: "The one-time code from the preview call, once the user has agreed." };
 
-export const APPOINTMENT_TOOLS: Tool[] = [
+const WRITE_TOOLS = new Set(["book_appointment", "cancel_appointment"]);
+/** Booking and cancelling are off unless the host turns them on. */
+const writesAllowed = (): boolean => process.env.CLALIT_ALLOW_BOOKING === "1";
+
+export function appointmentTools(): Tool[] {
+  return ALL_TOOLS.filter((t) => writesAllowed() || !WRITE_TOOLS.has(t.name)).map((t) => ({
+    ...t,
+    annotations: WRITE_TOOLS.has(t.name) ? { readOnlyHint: false, destructiveHint: true } : { readOnlyHint: true },
+  }));
+}
+
+const ALL_TOOLS: Tool[] = [
   {
     name: "list_family_members",
     description: "First names of the people this Clalit account can act for (the signed-in person and linked family members, such as children).",
@@ -171,7 +186,8 @@ export const APPOINTMENT_TOOLS: Tool[] = [
 
 /** Returns the result, or undefined when the name is not one of these tools. */
 export async function callAppointmentTool(name: string, raw: Record<string, unknown>): Promise<unknown | undefined> {
-  if (!APPOINTMENT_TOOLS.some((t) => t.name === name)) return undefined;
+  if (!ALL_TOOLS.some((t) => t.name === name)) return undefined;
+  if (WRITE_TOOLS.has(name) && !writesAllowed()) throw new Error("Booking and cancelling are turned off on this server (CLALIT_ALLOW_BOOKING=1 turns them on).");
   const client = await getClient();
   const appointments = client.appointments;
   const member = z.object(memberField).parse(raw).member;
@@ -198,12 +214,12 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
         ...(args.kind === "family" && args.doctor ? { doctor: args.doctor } : {}),
         ...(args.visitType ? { visitType: args.visitType } : {}),
       };
-      return twoStep(args, (execute) => appointments.book(member, slotTarget(args), request, execute));
+      return twoStep(args, (execute, shown) => appointments.book(member, slotTarget(args), request, execute, shown));
     }
     default: {
       const args = cancelSchema.parse(raw);
       const selector = { date: args.date, time: args.time, ...(args.doctor ? { doctor: args.doctor } : {}) };
-      return twoStep(args, (execute) => appointments.cancel(member, selector, execute));
+      return twoStep(args, (execute, shown) => appointments.cancel(member, selector, execute, shown));
     }
   }
 }

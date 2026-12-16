@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest";
 import type { ClalitClient } from "@clalit/core";
-import { callAppointmentTool } from "../src/appointment-tools.js";
+import { appointmentTools, callAppointmentTool } from "../src/appointment-tools.js";
 import { setClientSource } from "../src/tools.js";
 
 describe("book_appointment confirmation", () => {
+  process.env.CLALIT_ALLOW_BOOKING = "1";
   const calls: boolean[] = [];
   setClientSource(async () =>
     ({
@@ -30,6 +31,15 @@ describe("book_appointment confirmation", () => {
     await book({ confirmation: fresh });
     expect(calls).toEqual([false, false, true]);
     await expect(book({ confirmation: fresh })).rejects.toThrow();
+  });
+
+  test("is refused, and not listed, unless the host turned booking on", async () => {
+    delete process.env.CLALIT_ALLOW_BOOKING;
+    await expect(book()).rejects.toThrow(/turned off/);
+    expect(appointmentTools().map((t) => t.name)).not.toContain("book_appointment");
+    process.env.CLALIT_ALLOW_BOOKING = "1";
+    expect(appointmentTools().find((t) => t.name === "book_appointment")?.annotations?.destructiveHint).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   test("a made-up code books nothing", async () => {

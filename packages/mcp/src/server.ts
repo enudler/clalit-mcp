@@ -31,7 +31,7 @@ import {
   refSchema,
   getClient,
 } from "./tools.js";
-import { APPOINTMENT_TOOLS, MEMBER_PROPERTY, callAppointmentTool } from "./appointment-tools.js";
+import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool } from "./appointment-tools.js";
 
 const INSTRUCTIONS = [
   "Unofficial Clalit client: reads records, and books or cancels appointments, for the signed-in person and their linked family members.",
@@ -237,7 +237,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       : { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, member: MEMBER_PROPERTY } } };
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...[...readerTools, ...APPOINTMENT_TOOLS].map(forMember), ...(extra?.tools ?? [])],
+    tools: [...[...readerTools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })), ...appointmentTools()].map(forMember), ...(extra?.tools ?? [])],
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
