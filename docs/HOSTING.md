@@ -48,3 +48,7 @@ For a second person, run a second copy with its own `CLALIT_CONFIG_DIR`, its own
 ## Image
 
 This repository publishes no container image. To run the stdio server in a container, build one from a Node 22 image with the packages installed and Playwright's Chromium for the sign-in page (`npx playwright install --with-deps chromium`), run it with `docker run -i`, and set `CLALIT_LOGIN_HOST=0.0.0.0` behind your proxy as above.
+
+## Built-in HTTP mode
+
+`clalit-mcp mcp --http` serves the same tools at `POST /mcp` (port `CLALIT_MCP_PORT`, default 3000) and needs `Authorization: Bearer $CLALIT_MCP_TOKEN` (32+ characters). It is stateless, so a gateway can call it without an MCP session id. Keep the port on a private network; `Dockerfile` and `compose.yaml` are the homelab stack that does this, with the sign-in page on its own host name behind an access proxy.
