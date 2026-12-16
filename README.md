@@ -69,7 +69,7 @@ npx tsx packages/cli/src/main.ts help
 ## Keep a copy of everything: `export`
 
 ```sh
-npx tsx packages/cli/src/main.ts export                 # ./clalit-export-<today>/: labs (every result and its PDF), prescriptions, lab orders, documents, records
+npx tsx packages/cli/src/main.ts export                 # ./clalit-export-<today>/ (with --member NAME: ./clalit-export-<NAME>-<today>/): labs (every result and its PDF), prescriptions, lab orders, documents, records
 npx tsx packages/cli/src/main.ts export --out ~/health  # under that directory; --no-documents skips the PDFs
 ```
 
@@ -138,7 +138,7 @@ A session made with `login` is picked up. Without one, the tools answer with a l
 | `list_family_members` | First names of the people the account can act for. Every other tool takes `member` (one of those names); without it, the signed-in person |
 | `list_appointments` | Upcoming appointments, from the appointments application |
 | `list_specializations`, `search_doctors`, `find_appointment_slots` | Specialist professions, doctors by profession and city, and free slots (a specialist's, or the member's family or pediatric clinic) |
-| `book_appointment`, `cancel_appointment` | **Writes.** Off unless the server runs with `CLALIT_ALLOW_BOOKING=1`. A first call previews and returns a confirmation code; a second call with the code does it. The code passes through the model, so also set these two tools to need approval in your MCP client (they are marked destructive) |
+| `book_appointment`, `cancel_appointment` | **Writes.** Off unless the server runs with `CLALIT_ALLOW_BOOKING=1`. A first call previews and returns a confirmation code; a second call with the code does it. The code passes through the model, so also set these two tools to need approval in your MCP client (they are marked destructive). **Booking a specialist is not yet verified against the live portal**; check the preview and then `list_appointments` |
 | `clalit_login`, `clalit_session_status`, `clalit_logout` | The sign-in link, whether a session is live and until when, and sign-out |
 
 ## Mapping the portal: `tools/sitemap.mts`

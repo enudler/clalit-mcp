@@ -5,6 +5,7 @@ import { openRef, setRefSigningKey, signRef } from "@clalit/core";
 import { mcpHandler } from "../src/http.js";
 import { sealRefs, unsealRef } from "../src/server.js";
 import { hostAllowed } from "../src/session.js";
+import { getPrescriptionIssueStatusTool, listPrescriptionsTool, withClient } from "../src/tools.js";
 
 describe("MCP over HTTP", () => {
   const token = "t".repeat(32);
@@ -88,5 +89,22 @@ describe("ref tokens", () => {
     const own = (sealRefs({ ref: "/own-doc" }, undefined) as { ref: string }).ref;
     expect(unsealRef(own, undefined)).toBe("/own-doc");
     expect(() => unsealRef(own, "Kid")).toThrow(/signed-in person/);
+  });
+});
+
+describe("prescription rows", () => {
+  test("issue status is read only through the handle listed for the same member", async () => {
+    const asked: unknown[] = [];
+    const client = {
+      listPrescriptions: async () => [{ prescriptionNo: "rx1", medicines: [{ medicineId: "m1", medicineFormName: "TAB", medicineStartDate: "01/01/2026" }] }],
+      getPrescriptionIssueStatus: async (req: unknown) => (asked.push(req), { statusCode: "1", statusDesc: "issued" }),
+    } as unknown as Parameters<typeof withClient>[0];
+    const listed = sealRefs(await withClient(client, () => listPrescriptionsTool({})), "Kid") as { data: { next: { arguments: { ref: string } }[] }[] };
+    const sealed = listed.data[0]!.next[0]!.arguments.ref;
+
+    expect(() => unsealRef(sealed, undefined)).toThrow(/listed for Kid/);
+    await withClient(client, () => getPrescriptionIssueStatusTool({ ref: unsealRef(sealed, "Kid") }));
+    expect(asked).toEqual([{ prescriptionNo: "rx1", medicationID: "m1", medicationFormName: "TAB", medicationStartDate: "01/01/2026", sectionId: "", currStatusValue: "" }]);
+    await expect(getPrescriptionIssueStatusTool({ ref: "/some-lab-ref" })).rejects.toThrow(/not a medicine row/);
   });
 });

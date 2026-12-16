@@ -79,15 +79,14 @@ export const listPrescriptionsSchema = z.object({
 });
 
 export const prescriptionIssueStatusSchema = z.object({
-  prescriptionNo: z.string().describe("Opaque data-prescription from list_prescriptions."),
-  medicationID: z.string().describe("Opaque data-medicineId from list_prescriptions."),
-  medicationFormName: z.string().describe("data-medicineFormName from list_prescriptions."),
-  medicationStartDate: z.string().describe("data-medicineStartDate from list_prescriptions."),
-  sectionId: z.string().describe("hdnSectionID from the prescriptions list page."),
-  currStatusValue: z
-    .string()
-    .optional()
-    .describe("Optional currStatusValue; pass empty string when unknown."),
+  ref: z.string().describe("Opaque ref of one medicine row, from list_prescriptions."),
+});
+
+const medicineRowSchema = z.object({
+  prescriptionNo: z.string().min(1),
+  medicationID: z.string().min(1),
+  medicationFormName: z.string().min(1),
+  medicationStartDate: z.string().min(1),
 });
 
 export const labOrderRefSchema = z.object({
@@ -169,12 +168,14 @@ export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptio
       medicines: row.medicines,
       next: row.medicines.map((m) => ({
         tool: "get_prescription_issue_status",
-        note: "Pass sectionId from the list page hdnSectionID; values from this medicine row only.",
+        medicine: m.medicineName ?? m.medicineId,
         arguments: {
-          prescriptionNo: row.prescriptionNo,
-          medicationID: m.medicineId,
-          medicationFormName: m.medicineFormName,
-          medicationStartDate: m.medicineStartDate,
+          ref: JSON.stringify({
+            prescriptionNo: row.prescriptionNo,
+            medicationID: m.medicineId,
+            medicationFormName: m.medicineFormName,
+            medicationStartDate: m.medicineStartDate,
+          } satisfies z.infer<typeof medicineRowSchema>),
         },
       })),
     })),
@@ -186,15 +187,15 @@ export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptio
 export async function getPrescriptionIssueStatusTool(
   args: z.infer<typeof prescriptionIssueStatusSchema>,
 ) {
+  let row: z.infer<typeof medicineRowSchema>;
+  try {
+    row = medicineRowSchema.parse(JSON.parse(args.ref));
+  } catch {
+    throw new Error("This ref is not a medicine row from list_prescriptions.");
+  }
   const client = await getClient();
-  const data = await client.getPrescriptionIssueStatus({
-    prescriptionNo: args.prescriptionNo,
-    medicationID: args.medicationID,
-    medicationFormName: args.medicationFormName,
-    medicationStartDate: args.medicationStartDate,
-    sectionId: args.sectionId,
-    currStatusValue: args.currStatusValue ?? "",
-  });
+  // An empty sectionId makes the reader take it from the member's own list page.
+  const data = await client.getPrescriptionIssueStatus({ ...row, sectionId: "", currStatusValue: "" });
   return {
     data,
     guidance: "Read-only pharmacy issue status. Do not treat as a purchase confirmation write.",

@@ -51,3 +51,14 @@ describe("http-login pages", () => {
     expect(errorPage("boom").toLowerCase()).not.toContain("terminal");
   });
 });
+
+describe("--member", () => {
+  test("a flag that names nobody is an error, never the signed-in person", async () => {
+    const { memberFlag } = await import("../src/cli.js");
+    expect(memberFlag(["labs", "--member", "Kid"])).toBe("Kid");
+    expect(memberFlag(["labs", "--json"])).toBeUndefined();
+    for (const args of [["labs", "--member"], ["labs", "--member=Kid"], ["labs", "--member", "--json"]]) {
+      expect(() => memberFlag(args)).toThrow(/--member needs a first name/);
+    }
+  });
+});

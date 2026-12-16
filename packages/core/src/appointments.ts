@@ -337,9 +337,12 @@ export class ClalitAppointments {
       ].filter(Boolean).join(" | ");
       if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The slot changed since the preview. It would now be: ${summary}. Preview again.`);
-      // A slot link that names an existing visit would move that visit instead of adding one.
-      const moves = new URL(slot.link, PORTAL_ORIGIN).searchParams.get("currentVisitId");
-      if (moves && moves !== NO_VISIT) throw new AppointmentError("The portal offered this slot as a change to an existing visit. Nothing was booked.");
+      // A link that names an existing visit would move that visit instead of adding one.
+      const refuseMove = (link: string): void => {
+        const moves = new URL(link, PORTAL_ORIGIN).searchParams.get("currentVisitId");
+        if (moves && moves !== NO_VISIT) throw new AppointmentError("The portal offered this slot as a change to an existing visit. Nothing was booked.");
+      };
+      refuseMove(slot.link);
 
       let createLink = slot.link;
       if (!slot.direct) {
@@ -353,9 +356,10 @@ export class ClalitAppointments {
       } else if (visitType !== "clinic") {
         throw new AppointmentError("This slot is an in-clinic visit only.");
       }
+      refuseMove(createLink);
       const answer = await this.#ajax(this.#link(createLink, CREATE_PATH));
 
-      const visit = parseVisits(await this.#page(ZIMUNET_HOME)).find((v) => v.date === date && v.time === slot.time);
+      const visit = (await this.#visitsAfterWrite()).find((v) => v.date === date && v.time === slot.time);
       if (!visit) {
         throw new AppointmentError(`No visit on ${date} at ${slot.time} is listed after the request. The portal said: ${said(answer) || "nothing"}. Check the appointments list before trying again.`);
       }
@@ -383,10 +387,18 @@ export class ClalitAppointments {
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The visit changed since the preview. It would now be: ${summary}. Preview again.`);
 
       const answer = await this.#ajax(this.#link(confirm, CANCEL_PATH));
-      const still = parseVisits(await this.#page(ZIMUNET_HOME)).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
+      const still = (await this.#visitsAfterWrite()).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
       if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
       return { done: true, ...(selected ? { member: selected } : {}), summary };
     });
+  }
+
+  async #visitsAfterWrite(): Promise<LinkedVisit[]> {
+    try {
+      return parseVisits(await this.#page(ZIMUNET_HOME));
+    } catch (err) {
+      throw new AppointmentError(`The request was sent, but the appointments list could not be read afterwards (${err instanceof Error ? err.message : "unknown error"}). Check list_appointments before trying again.`);
+    }
   }
 
   /**

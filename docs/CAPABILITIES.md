@@ -23,7 +23,7 @@
 | Upcoming appointments (appointments application) | — | `list_appointments` | `appointments.list(member)` |
 | Specialist professions, doctor search | — | `list_specializations`, `search_doctors` | `appointments.specializations()`, `.searchDoctors()` |
 | Free slots (family or pediatric clinic, or one specialist) | — | `find_appointment_slots` | `appointments.slots()` |
-| **Book / cancel an appointment** (preview, then confirmation code) | — | `book_appointment`, `cancel_appointment` | `appointments.book()`, `.cancel()` |
+| **Book / cancel an appointment** (preview, then confirmation code; specialist booking not yet verified against the live portal) | — | `book_appointment`, `cancel_appointment` | `appointments.book()`, `.cancel()` |
 
 `@clalit/core` is a **private** workspace package shared by the CLI and MCP server. It is not a published SDK — do not advertise or document installing it as a library.
 

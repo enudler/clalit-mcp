@@ -32,14 +32,16 @@ import {
   getClient,
   withClient,
 } from "./tools.js";
-import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool } from "./appointment-tools.js";
+import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool, writesAllowed } from "./appointment-tools.js";
 
-const INSTRUCTIONS = [
-  "Unofficial Clalit client: reads records, and books or cancels appointments, for the signed-in person and their linked family members.",
+const instructions = (): string => [
+  `Unofficial Clalit client: reads records${writesAllowed() ? ", and books or cancels appointments," : " and finds appointment slots"} for the signed-in person and their linked family members.`,
   "Unaffiliated with Clalit Health Services.",
   "Tools: list_labs → get_lab_result / get_lab_document; list_prescriptions → get_prescription_issue_status; list_lab_orders → get_lab_order; list_documents → get_document (visit summaries, hospital summaries, …); list_records → get_record_document / get_hospital_lab_result (diagnoses, sensitivities, medications, imaging, hospital visits and labs, referrals, appointments, recommendations, vaccinations, blood type).",
   "Never invent portal query params. To act for a family member (a child), pass `member` with a first name from list_family_members; omit it for the signed-in person.",
-  "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat.",
+  writesAllowed()
+    ? "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat."
+    : "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots. This server cannot book or cancel.",
   "Sign-in is interactive CAPTCHA+SMS on the user's machine; Imperva blocks datacenter IPs.",
   "Preserve Hebrew source text, units, ranges, and dates.",
   "Lab PDFs, document PDFs, imaging reports and referrals are original bytes; prescription/lab-order PDFs are out of scope.",
@@ -58,7 +60,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
   const server = new Server(
     { name: "clalit-mcp", version: PACKAGE_VERSION },
     {
-      instructions: extra?.instructions ? `${INSTRUCTIONS} ${extra.instructions}` : INSTRUCTIONS,
+      instructions: [instructions(), extra?.instructions].filter(Boolean).join(" "),
       capabilities: { tools: {} },
     },
   );
@@ -119,24 +121,13 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "get_prescription_issue_status",
         description:
-          "Read pharmacy issue status for one medicine row (IssueDrugsByPatientReceiptId). Values from list_prescriptions only; not a purchase write.",
+          "Read pharmacy issue status for one medicine row (IssueDrugsByPatientReceiptId); not a purchase write.",
         inputSchema: {
           type: "object",
           properties: {
-            prescriptionNo: { type: "string" },
-            medicationID: { type: "string" },
-            medicationFormName: { type: "string" },
-            medicationStartDate: { type: "string" },
-            sectionId: { type: "string" },
-            currStatusValue: { type: "string" },
+            ref: { type: "string", description: "The ref of one medicine row, from list_prescriptions." },
           },
-          required: [
-            "prescriptionNo",
-            "medicationID",
-            "medicationFormName",
-            "medicationStartDate",
-            "sectionId",
-          ],
+          required: ["ref"],
         },
       },
       {

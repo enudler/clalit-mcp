@@ -101,7 +101,7 @@ const confirmationProperty = { type: "string", description: "The one-time code f
 
 const WRITE_TOOLS = new Set(["book_appointment", "cancel_appointment"]);
 /** Booking and cancelling are off unless the host turns them on. */
-const writesAllowed = (): boolean => process.env.CLALIT_ALLOW_BOOKING === "1";
+export const writesAllowed = (): boolean => process.env.CLALIT_ALLOW_BOOKING === "1";
 
 export function appointmentTools(): Tool[] {
   return ALL_TOOLS.filter((t) => writesAllowed() || !WRITE_TOOLS.has(t.name)).map((t) => ({

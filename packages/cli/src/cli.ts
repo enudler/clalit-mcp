@@ -26,6 +26,15 @@ function flag(args: string[], name: string): string | undefined {
   return undefined;
 }
 
+/** The family member a command reads for. A `--member` that names nobody is an error: it must never fall back to the signed-in person. */
+export function memberFlag(args: string[]): string | undefined {
+  const member = flag(args, "member");
+  if (!member && args.some((a) => a === "--member" || a.startsWith("--member="))) {
+    throw new Error("--member needs a first name, as a separate word: --member NAME");
+  }
+  return member;
+}
+
 function has(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
@@ -37,8 +46,9 @@ async function requireClient() {
     return undefined;
   }
   const client = await connect(session);
-  const member = flag(process.argv, "member");
+  let member: string | undefined;
   try {
+    member = memberFlag(process.argv);
     await client.asMember(member, async () => undefined);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
@@ -378,13 +388,15 @@ export async function runCli(args: string[]): Promise<number> {
     case "export": {
       const client = await requireClient();
       if (!client) return 3;
-      const dir = join(resolve(flag(rest, "out") ?? "."), exportName(Date.now()));
+      const member = memberFlag(rest);
+      const dir = join(resolve(flag(rest, "out") ?? "."), exportName(Date.now(), member));
       try {
         const report = await exportAll(client, folderSink(dir), {
           fromDate: flag(rest, "from"),
           toDate: flag(rest, "to"),
           documents: !has(rest, "no-documents"),
           includeExpired: !has(rest, "current-only"),
+          ...(member ? { member } : {}),
           ...(flag(rest, "only") ? { only: flag(rest, "only")!.split(",").map((x) => x.trim()).filter(Boolean) } : {}),
           log: (line) => console.log(line),
         });

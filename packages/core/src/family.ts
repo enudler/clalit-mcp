@@ -100,6 +100,7 @@ export class FamilyScope {
     let page = await this.#read();
     if (page.members.length === 0) {
       if (member) throw new FamilyError("This account has no linked family members.");
+      if (!page.ownerSelected) throw new FamilyError("The portal is showing someone else's record and offers no way back to the signed-in person's. Nothing was done.");
       return undefined;
     }
     if (member === undefined) {

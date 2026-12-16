@@ -28,10 +28,10 @@ export const COMMANDS: Record<string, Command> = {
   },
   labs: {
     usage: "labs [--from DATE] [--to DATE] [--json]",
-    summary: "List own laboratory history rows.",
-    description: "Reads LabsTestList.aspx for the authenticated owner only.",
+    summary: "List laboratory history rows.",
+    description: "Reads LabsTestList.aspx.",
     options: ["from", "to", "json"],
-    notes: "Date format is dd.MM.yyyy. listLabs walks every pager page. Never switches family members.",
+    notes: "Date format is dd.MM.yyyy. listLabs walks every pager page.",
   },
   lab: {
     usage: "lab --ref TOKEN [--json]",
@@ -47,10 +47,10 @@ export const COMMANDS: Record<string, Command> = {
   },
   prescriptions: {
     usage: "prescriptions [--from DATE] [--to DATE] [--include-expired] [--json]",
-    summary: "List own prescriptions (מרשמים).",
-    description: "Reads PatientPrescriptionsex.aspx for the authenticated owner only.",
+    summary: "List prescriptions (מרשמים).",
+    description: "Reads PatientPrescriptionsex.aspx.",
     options: ["from", "to", "include-expired", "json"],
-    notes: "No PDF/print. listPrescriptions walks every gridPager page. Never switches family members.",
+    notes: "No PDF/print. listPrescriptions walks every gridPager page.",
   },
   "prescription-status": {
     usage:
@@ -63,8 +63,8 @@ export const COMMANDS: Record<string, Command> = {
   },
   "lab-orders": {
     usage: "lab-orders [--json]",
-    summary: "List own lab orders (הפניות לבדיקות מעבדה).",
-    description: "Reads LabOrderList.aspx for the authenticated owner only. Not MedicalReferrals.",
+    summary: "List lab orders (הפניות לבדיקות מעבדה).",
+    description: "Reads LabOrderList.aspx. Not MedicalReferrals.",
     options: ["json"],
   },
   "lab-order": {
@@ -76,9 +76,9 @@ export const COMMANDS: Record<string, Command> = {
   },
   documents: {
     usage: "documents --source (visit_summaries|hospital_summaries|medical_approvals|form17) [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--json]",
-    summary: "List own PDF documents from one portal source.",
+    summary: "List PDF documents from one portal source.",
     description:
-      "Searches one documents page for the authenticated owner: visit_summaries (סיכומי ביקור רפואה יועצת), hospital_summaries (סיכומים מבתי חולים, searched per hospital), medical_approvals (אישורים רפואיים) or form17 (התחייבויות, last year only). The whole date range the portal allows is searched unless --from/--to say otherwise; a search that fills the portal's 10-row page is split until every row is found.",
+      "Searches one documents page: visit_summaries (סיכומי ביקור רפואה יועצת), hospital_summaries (סיכומים מבתי חולים, searched per hospital), medical_approvals (אישורים רפואיים) or form17 (התחייבויות, last year only). The whole date range the portal allows is searched unless --from/--to say otherwise; a search that fills the portal's 10-row page is split until every row is found.",
     options: ["source", "from", "to", "json"],
     notes: "Rows carry an opaque ref token for `document`. Never invent action URLs.",
   },
@@ -107,7 +107,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "Read one hospital lab result page (from a hospital_labs row's link).",
     description: "Fetches HospitalsLabTestDetails.aspx with the s/d/h query a `records --source hospital_labs` row carries in `links`, and reads it with the lab-detail parser: analytes, values, units, ranges, flags. The links the list hands out expire with that render of the list, so with --hospital (the row's context.value) and --test (its מספר הבדיקה) the hospital's search is replayed, the pager walked to the row, and its fresh link followed. A bare --link is tried as is.",
     options: ["link", "hospital", "test", "date", "json"],
-    notes: "Links only from the owner's own list; nothing is invented.",
+    notes: "Links only from the member's own list; nothing is invented.",
   },
   export: {
     usage: "export [--out DIR] [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--no-documents] [--current-only] [--only SECTION,…]",
@@ -116,7 +116,7 @@ export const COMMANDS: Record<string, Command> = {
       "Writes ./clalit-export-<today>/ (or under --out): labs/ (list, one file per result, the PDFs), prescriptions/, lab-orders/, documents/ (visit summaries, hospital summaries, medical approvals, Form 17: a list and the PDFs per source), records/ (diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging from clinics, hospitals and external institutes, hospital visits and labs with each draw's results, referrals, upcoming appointments, the portal's recommendations, vaccinations, blood type: a list per source, the imaging and referral PDFs), plus README.md (the export's data dictionary, written for an AI assistant), export-errors.json, CLAUDE.md and AGENTS.md. The labs list is asked for from 01.01.1990 to today unless --from/--to say otherwise (they filter labs only; prescriptions, lab orders, documents and records are always exported in full). A rerun into the same folder writes nothing it already has.",
     options: ["out", "from", "to", "no-documents", "current-only", "only"],
     notes:
-      "Requests go one at a time, 300 ms apart. An item that fails is listed in export-errors.json and the export goes on (a result the portal has no PDF for is skipped, not listed); an ended session stops it and keeps what was collected. --current-only leaves expired prescriptions out; --no-documents skips every PDF (lab results and documents) and keeps the lists. Read-only, own record only.",
+      "Requests go one at a time, 300 ms apart. An item that fails is listed in export-errors.json and the export goes on (a result the portal has no PDF for is skipped, not listed); an ended session stops it and keeps what was collected. --current-only leaves expired prescriptions out; --no-documents skips every PDF (lab results and documents) and keeps the lists. Read-only; one person per run, and with --member the folder is named for that member.",
   },
   "keep-alive": {
     usage: "keep-alive [--every MINUTES]",
@@ -136,7 +136,7 @@ export const COMMANDS: Record<string, Command> = {
     usage: "mcp",
     summary: "Run the stdio MCP server.",
     description:
-      "Exposes list_labs, get_lab_result, get_lab_document, list_prescriptions, get_prescription_issue_status, list_lab_orders, get_lab_order, list_documents, get_document, list_records, get_record_document, get_hospital_lab_result, plus clalit_login, clalit_session_status and clalit_logout. While it runs it keeps the Clalit session alive and serves its own sign-in page (see docs/MCP.md).",
+      "Exposes list_labs, get_lab_result, get_lab_document, list_prescriptions, get_prescription_issue_status, list_lab_orders, get_lab_order, list_documents, get_document, list_records, get_record_document, get_hospital_lab_result, list_family_members, list_appointments, list_specializations, search_doctors, find_appointment_slots, book_appointment and cancel_appointment (those two only with CLALIT_ALLOW_BOOKING=1), plus clalit_login, clalit_session_status and clalit_logout. While it runs it keeps the Clalit session alive and serves its own sign-in page (see docs/MCP.md).",
     options: [],
   },
   help: {
@@ -155,17 +155,19 @@ export function help(name?: string): string {
       "",
       c.description,
       c.notes ? `\nNotes: ${c.notes}` : "",
+      c.options.some((o) => ["json", "ref", "out"].includes(o)) ? "\n--member NAME reads for a linked family member instead of the signed-in person." : "",
     ]
       .filter(Boolean)
       .join("\n");
   }
   const lines = [
-    `clalit-mcp ${VERSION} — own-account Clalit reads (unofficial)`,
+    `clalit-mcp ${VERSION} — Clalit reads for you and your linked family members (unofficial)`,
     "",
     "Commands:",
     ...Object.entries(COMMANDS).map(([k, c]) => `  ${k.padEnd(20)} ${c.summary}`),
     "",
-    "Unaffiliated with Clalit. Own records only. No CAPTCHA/Imperva bypass.",
+    "Every read takes --member NAME (a linked family member's first name); without it the read is for the signed-in person.",
+    "Unaffiliated with Clalit. No CAPTCHA/Imperva bypass.",
   ];
   return lines.join("\n");
 }

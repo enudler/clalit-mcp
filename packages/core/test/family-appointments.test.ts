@@ -13,7 +13,7 @@ const tab = (i: number, name: string, selected: boolean): string =>
  * A portal with a parent and two children. `switches` says whether a tab click
  * takes; `greets` is who the appointments application says it opened for.
  */
-function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean } = {}) {
+function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean; visitTypeLink?: string; listFailsAfterWrite?: boolean } = {}) {
   const names = ["Parent", "Kid", "Other"];
   let selected = 0;
   let visit = options.visit ?? false;
@@ -38,6 +38,8 @@ function portal(options: { switches?: boolean; greets?: string; slotLink?: strin
       if (url.pathname.endsWith("TamuzTransfer.aspx")) return html("<html></html>");
       if (url.pathname.endsWith("TamuzTransferContentByService.aspx")) return html(`<form action="/Zimunet/Visits/Login" method="post"><input name="Parameters" value="p" /></form>`);
       if (url.pathname === "/Zimunet/Visits/Login") return new Response("", { status: 302, headers: { location: "/Zimunet/" } });
+      if (url.pathname === "/Zimunet/" && options.listFailsAfterWrite && requests.some((r) => /\/(Create|Cancel)\//.test(r))) throw new Error("socket hang up");
+      if (url.pathname === "/Zimunet/AvailableVisit/ShowSelectFamilyVisitType") return json(`<a id="btnFamilyVisitType_Regular" data-action-link="${options.visitTypeLink}"></a>`);
       if (url.pathname === "/Zimunet/") return html(`<h2 class="greeting"><span>${options.greets ?? names[selected]}</span>, hello</h2><div id="futureVisitsSection"><ul>${visit ? visitHtml : ""}</ul></div>`);
       if (url.pathname === "/Zimunet/Visit/ShowCancelVisit/v1") return json(`<div id="visitSummary">Dr A 21.12.2026 17:10</div><a id="cancelVisitButtonOk" data-action-link="/Zimunet/Visit/Cancel/v1"></a>`);
       if (url.pathname === "/Zimunet/Visit/Cancel/v1") {
@@ -46,7 +48,7 @@ function portal(options: { switches?: boolean; greets?: string; slotLink?: strin
       }
       if (url.pathname === "/Zimunet/AvailableVisit/Family/Family") {
         return html(
-          `<div id="diaryName">Family</div><div id="queues"><header>day 21.12.2026</header><ul><li data-doctor-license="1"><span> 17:10</span><span class="doctorName">Dr A</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li>${options.secondDoctor ? `<li data-doctor-license="2"><span> 17:10</span><span class="doctorName">Dr B</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li>` : ""}</ul></div><script>z.init({ AvailableVisits: { availableDays: ['21.12.2026'], visitId: '0', professionType: 'Family' } })</script>`,
+          `<div id="diaryName">Family</div><div id="queues"><header>day 21.12.2026</header><ul><li data-doctor-license="1"><span> 17:10</span><span class="doctorName">Dr A</span><a class="${options.visitTypeLink ? "selectVisitType" : "createVisitButton"}" data-action-link="${options.visitTypeLink ? "/Zimunet/AvailableVisit/ShowSelectFamilyVisitType?id=abc" : slotLink}">book</a></li>${options.secondDoctor ? `<li data-doctor-license="2"><span> 17:10</span><span class="doctorName">Dr B</span><a class="createVisitButton" data-action-link="${slotLink}">book</a></li>` : ""}</ul></div><script>z.init({ AvailableVisits: { availableDays: ['21.12.2026'], visitId: '0', professionType: 'Family' } })</script>`,
         );
       }
       return json({});
@@ -134,6 +136,19 @@ describe("appointments", () => {
     expect(creates(p)).toEqual([]);
   });
 
+  test("does not follow a visit-type link that would move an existing visit", async () => {
+    const p = portal({ visitTypeLink: "/Zimunet/AvailableVisit/Create/abc?currentVisitId=11111111-1111-1111-1111-111111111111" });
+    await expect(appointments(p).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/change to an existing visit/);
+    expect(creates(p)).toEqual([]);
+  });
+
+  test("a list that cannot be read after the request says the request was sent", async () => {
+    const booked = portal({ listFailsAfterWrite: true });
+    await expect(appointments(booked).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/request was sent.*list_appointments/);
+    const cancelled = portal({ visit: true, listFailsAfterWrite: true });
+    await expect(appointments(cancelled).cancel("Kid", booking, true)).rejects.toThrow(/request was sent.*list_appointments/);
+  });
+
   test("asks which doctor when several have the slot", async () => {
     const p = portal({ secondDoctor: true });
     await expect(appointments(p).book("Kid", { kind: "family" }, booking, false)).rejects.toThrow(/Several doctors.*Dr A, Dr B/);
@@ -176,6 +191,15 @@ describe("who is selected", () => {
     let ran = false;
     await expect(new FamilyScope(transport).run(undefined, async () => void (ran = true))).rejects.toThrow(/does not say which family member/);
     expect(ran).toBe(false);
+  });
+
+  test("with no family tabs, nothing runs for the signed-in person on someone else's page", async () => {
+    const page = (cu: string) => `<form><input type="hidden" name="fs$au" value="a0" /><input type="hidden" name="fs$cu" value="${cu}" /></form>`;
+    const serving = (cu: string) => ({ request: async () => new Response(page(cu), { headers: { "content-type": "text/html" } }) }) as unknown as ClalitTransport;
+    let ran = false;
+    await expect(new FamilyScope(serving("a1")).run(undefined, async () => void (ran = true))).rejects.toThrow(/someone else's record/);
+    expect(ran).toBe(false);
+    expect(await new FamilyScope(serving("a0")).run(undefined, async () => "ran")).toBe("ran");
   });
 });
 

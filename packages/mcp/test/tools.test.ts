@@ -3,7 +3,6 @@ import {
   TOOL_NAMES,
   listLabsSchema,
   listPrescriptionsSchema,
-  prescriptionIssueStatusSchema,
   labOrderRefSchema,
   refSchema,
 } from "../src/tools.js";
@@ -29,15 +28,6 @@ describe("MCP tool surface", () => {
     expect(listLabsSchema.parse({})).toEqual({});
     expect(refSchema.parse({ ref: "abc" }).ref).toBe("abc");
     expect(listPrescriptionsSchema.parse({ includeExpired: true }).includeExpired).toBe(true);
-    expect(
-      prescriptionIssueStatusSchema.parse({
-        prescriptionNo: "rx",
-        medicationID: "med",
-        medicationFormName: "TAB",
-        medicationStartDate: "d",
-        sectionId: "42",
-      }).sectionId,
-    ).toBe("42");
     expect(labOrderRefSchema.parse({ ref: "tok" }).ref).toBe("tok");
   });
 });

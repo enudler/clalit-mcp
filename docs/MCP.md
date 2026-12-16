@@ -4,11 +4,13 @@
 
 ## Tools
 
+Every tool except `list_family_members` and the three `clalit_*` tools takes an optional `member`: a first name from `list_family_members`. Without it the call is for the person who signed in. A `ref` or `link` works only with the `member` it was listed for.
+
 1. `list_labs`: optional `fromDate` / `toDate`
 2. `get_lab_result`: required `ref` from `list_labs`
 3. `get_lab_document`: required `ref`; returns a base64 PDF
 4. `list_prescriptions`: optional `fromDate` / `toDate` / `includeExpired`
-5. `get_prescription_issue_status`: medicine row keys + `sectionId` (read status only)
+5. `get_prescription_issue_status`: required `ref` of one medicine row, from `list_prescriptions`' `next` (read status only)
 6. `list_lab_orders`: lab orders (הפניות לבדיקות מעבדה); not MedicalReferrals
 7. `get_lab_order`: required `ref` from `list_lab_orders`; no PDF
 8. `list_documents`: required `source` (`visit_summaries`, `hospital_summaries`, `medical_approvals`, `form17`), optional `fromDate` / `toDate`
@@ -19,6 +21,15 @@
 13. `clalit_login`: the sign-in link, or the status when already signed in
 14. `clalit_session_status`: `state` (`signed_in`, `signed_out`, `expired`), `signedInAt`, `endsAt`, `lastCheckedAt`, `lastError`, and `signInUrl` when not signed in
 15. `clalit_logout`: forgets the saved session
+16. `list_family_members`: first names of the people the account can act for
+17. `list_appointments`: upcoming visits, from the appointments application
+18. `list_specializations`: specialist professions the portal books online
+19. `search_doctors`: required `specialization`, optional `city` / `doctorName`
+20. `find_appointment_slots`: required `kind`: `family` (the member's family or pediatric clinic) or `specialist` (with `specialization` + `doctor`); optional `date`
+21. `book_appointment`: only with `CLALIT_ALLOW_BOOKING=1`. `kind`, `date`, `time`, optional `doctor` / `visitType`; the first call previews and returns a confirmation code, a second call with `confirmation` books
+22. `cancel_appointment`: only with `CLALIT_ALLOW_BOOKING=1`. `date`, `time`, optional `doctor`; preview, then `confirmation`
+
+Booking a specialist has not been verified against the live portal yet. Read the preview before confirming, and check `list_appointments` afterwards.
 
 ## Sign-in page
 
@@ -32,7 +43,7 @@ It answers only to loopback names (`localhost`, `127.0.0.1`), or, when `CLALIT_L
 
 A session made with the CLI (`login` or `login --browser`) is picked up too: the server and the CLI share the session file.
 
-They also share the portal's choice of family member, which is one per session. Each call selects its member first and calls inside one process wait for each other, but the CLI and a running server do not wait for each other: do not run CLI reads or an `export` while the server is answering calls, or a read can land on the member the other one just selected.
+They also share the portal's choice of family member, which is one per session. Each call selects its member first and calls inside one process wait for each other, but two processes do not wait for each other. Run **one server process per session**: a second server on the same session file (a second MCP client starting its own stdio copy, or a stdio copy next to `mcp --http`) can switch the member under a call the first one is making. For the same reason, do not run CLI reads or an `export` while a server is answering calls.
 
 ## Keep-alive
 

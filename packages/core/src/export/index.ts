@@ -62,6 +62,8 @@ export interface ExportOptions {
   paceMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** The family member the client reads for, named in the README. Omitted for the signed-in person. */
+  member?: string;
   /** Progress lines: section names, counts; never a value. */
   log?: (line: string) => void;
   /**
@@ -91,8 +93,8 @@ export const EXPORT_LAYOUT = 1;
 export const DEFAULT_FROM_DATE = "01.01.1990";
 
 /** The name of the export folder for a run on this day, in Israel's calendar. */
-export function exportName(now: number): string {
-  return "clalit-export-" + israelDate(now);
+export function exportName(now: number, member?: string): string {
+  return ["clalit-export", safeTitle(member), israelDate(now)].filter(Boolean).join("-");
 }
 
 export function israelDate(now: number): string {
@@ -403,13 +405,13 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   }
 
   await sink.putJson("export-errors.json", problems);
-  await sink.putText("README.md", readme({ startedAt, folders, problems, stopped, fromDate, toDate, documents, withoutDocument }));
+  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, stopped, fromDate, toDate, documents, withoutDocument }));
   await sink.putText("CLAUDE.md", "This folder's instructions are in README.md, beside this file:\n\n@README.md\n");
   await sink.putText("AGENTS.md", "Read README.md, beside this file, before anything else, and follow it: it is this folder's\ninstructions — what the export holds, what it lacks and how its records are shaped.\n");
   return { folders, problems, stopped, withoutDocument };
 }
 
-function readme(r: { startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
+function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
   const has = (f: string) => (r.folders[f] ?? 0) > 0;
   const failedIn = new Set(r.problems.map((p) => p.where.split("/")[0]));
   const missing = ["labs", "prescriptions", "lab-orders", "documents", "records"].filter((f) => !has(f));
@@ -417,11 +419,11 @@ function readme(r: { startedAt: string; folders: Record<string, number>; problem
   const absent = missing.map((f) => `\`${f}/\`` + (failedIn.has(f) ? " (collecting it failed — see export-errors.json)" : " (nothing on record, or not reached)")).join(", ");
   return `# Clalit health records export
 
-> **Member:** this folder is a copy of your own records from Clalit Online (e-services.clalit.co.il), made by
+> **Member:** this folder is a copy of ${r.member ? `${r.member}'s records` : "your own records"} from Clalit Online (e-services.clalit.co.il), made by
 > clalit-mcp. Open the whole folder in an AI assistant to ask about it; keep it somewhere safe — it is not encrypted.
 > Anything you open in an AI assistant is sent to its provider and handled under that provider's privacy terms.
 
-Exported ${israelDate(Date.parse(r.startedAt))} by clalit-mcp ${PACKAGE_VERSION}, export layout ${EXPORT_LAYOUT}; everything here belongs to one member.
+Exported ${israelDate(Date.parse(r.startedAt))} by clalit-mcp ${PACKAGE_VERSION}, export layout ${EXPORT_LAYOUT}; everything here is the record of ${r.member ? `the family member ${r.member}` : "the person who signed in"}.
 ${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}
 ## How to read this export
 

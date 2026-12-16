@@ -253,6 +253,7 @@ describe("exportAll", () => {
 
   test("names", () => {
     expect(exportName(Date.parse("2026-10-14T23:30:00Z"))).toBe("clalit-export-2026-10-15"); // Israel is ahead of UTC
+    expect(exportName(Date.parse("2026-10-14T23:30:00Z"), "../Kid A")).toBe("clalit-export-Kid-A-2026-10-15");
     expect(isoDate("15/03/2025")).toBe("2025-03-15");
     expect(isoDate("15.03.2025")).toBe("2025-03-15");
     expect(isoDate("20250315")).toBe("2025-03-15");
