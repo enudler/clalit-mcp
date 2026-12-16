@@ -36,7 +36,7 @@ A separate application on the portal origin. Observed live, Dec 2026.
 
 - Calls are the application's own ajax: `X-Requested-With: XMLHttpRequest`, a `_=<ms>` cache-buster, and a JSON answer `{ errorType, data, message }` with `errorType` 0 success, 1 information, 2 authorization, 3 application error.
 - Visit and slot ids are minted per listing: listing another day makes the earlier day's slot ids answer "temporary fault". A booking therefore lists the day and follows the slot's link in the same run.
-- The answers to `Create`, `CreateFamily` and `Cancel` are **not yet observed** (no booking or cancellation has been made through this client); the result is taken from the visits list read afterwards.
+- Observed live, Dec 2026: `CreateFamily` answers `{ errorType: 0, data: { isRedirect: true, redirectUrl: "/Zimunet/Visit/Created" } }` and the visit is listed at once without opening that page; `Cancel` answers `{ errorType: 0, data: { isRedirect: false, redirectTo: "/Zimunet/Visits/Index/<id>" } }` and the visit is gone from the list at once. A specialist's `Create` is not yet observed. The visits list names the doctor differently from the slots list (title and surname first), and a phone visit has no clinic.
 
 ## Labs
 

@@ -47,8 +47,10 @@ export const SESSION_LENGTHS: Record<string, [string, number]> = {
   "1d": ["1 day", 24 * 3_600_000],
   "2d": ["2 days", 48 * 3_600_000],
   "1w": ["1 week", 7 * 24 * 3_600_000],
+  // How long the portal lets a pinged session live is not known; this lets it decide.
+  max: ["as long as Clalit allows", 365 * 24 * 3_600_000],
 };
-export const DEFAULT_SESSION_LENGTH = "1d";
+export const DEFAULT_SESSION_LENGTH = "max";
 
 function signInForm(csrf: string, label: string, secondary: boolean): string {
   const options = Object.entries(SESSION_LENGTHS)
