@@ -38,7 +38,12 @@ async function requireClient() {
   }
   const client = await connect(session);
   // The portal remembers the last family member selected, so a run starts by selecting its own.
-  await client.asMember(flag(process.argv, "member"), async () => undefined);
+  try {
+    await client.asMember(flag(process.argv, "member"), async () => undefined);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return undefined;
+  }
   return client;
 }
 
