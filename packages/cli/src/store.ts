@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -45,4 +46,14 @@ export async function loadSession(): Promise<ClalitSession | undefined> {
 export async function clearSession(): Promise<void> {
   const { unlink } = await import("node:fs/promises");
   await unlink(sessionPath()).catch(() => undefined);
+}
+
+/** The key ref tokens are signed with, made once and kept beside the session. */
+export async function loadRefKey(): Promise<Uint8Array> {
+  const path = join(configDir(), "ref-key");
+  const saved = await readFile(path, "utf8").then((hex) => Buffer.from(hex.trim(), "hex"), () => undefined);
+  if (saved?.length === 32) return saved;
+  const made = randomBytes(32);
+  await writePrivate(path, made.toString("hex"));
+  return made;
 }

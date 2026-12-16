@@ -1,6 +1,8 @@
 import { PATHS, PORTAL_ORIGIN } from "./constants.js";
 import { UpstreamError } from "./errors.js";
+import { ClalitAppointments } from "./appointments.js";
 import { ClalitAuth, type LoginOptions, type LoginPrompts } from "./auth.js";
+import { FamilyScope, type FamilyMember } from "./family.js";
 import { ClalitReaders } from "./readers.js";
 import type { ClalitSession } from "./session.js";
 import { ClalitTransport } from "./transport.js";
@@ -15,11 +17,23 @@ export type ClalitClient = ClalitReaders & {
    * UpstreamError the caller may retry, not a sign-out.
    */
   checkSession(): Promise<void>;
+  appointments: ClalitAppointments;
+  familyMembers(): Promise<FamilyMember[]>;
+  /**
+   * Runs `fn` with `member` (a first name from `familyMembers`; the signed-in
+   * person when omitted) selected in the portal. Every read goes through it:
+   * the selection is session state, and it is what decides whose record a page shows.
+   */
+  asMember<T>(member: string | undefined, fn: () => Promise<T>): Promise<T>;
 };
 
 function wrapClient(transport: ClalitTransport, auth: ClalitAuth): ClalitClient {
   const readers = new ClalitReaders(transport);
+  const family = new FamilyScope(transport);
   return Object.assign(readers, {
+    appointments: new ClalitAppointments(transport, family),
+    familyMembers: () => family.list(),
+    asMember: <T>(member: string | undefined, fn: () => Promise<T>) => family.run(member, fn),
     exportSession: () => transport.exportSession(),
     refreshSession: () => auth.refreshSession(),
     checkSession: async () => {

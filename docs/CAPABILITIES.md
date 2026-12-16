@@ -20,6 +20,12 @@
 | Sign in / status / sign out | `login` / `logout` | `clalit_login` / `clalit_session_status` / `clalit_logout` | n/a |
 | Map the portal's pages (value-free) | `tools/sitemap.mts` | — | n/a |
 
+| Family members the account can act for | — | `list_family_members`; `member` on every tool | `familyMembers()`, `asMember(member, fn)` |
+| Upcoming appointments (appointments application) | — | `list_appointments` | `appointments.list(member)` |
+| Specialist professions, doctor search | — | `list_specializations`, `search_doctors` | `appointments.specializations()`, `.searchDoctors()` |
+| Free slots (family or pediatric clinic, or one specialist) | — | `find_appointment_slots` | `appointments.slots()` |
+| **Book / cancel an appointment** (preview, then confirmation code) | — | `book_appointment`, `cancel_appointment` | `appointments.book()`, `.cancel()` |
+
 `@clalit/core` is a **private** workspace package shared by the CLI and MCP server. It is not a published SDK — do not advertise or document installing it as a library.
 
 Upstream pages:
@@ -78,14 +84,13 @@ One grid per page, all in Clalit Online's grid markup (`table.ClalitGridTable`, 
 | Lab-order print / PDF / email download | **Out** — UI present, not fetched |
 | Billing reports (`BillingReport/SearchReport.aspx`, `Billing/ReportingPage.aspx`), genetic tests | Out — pages mapped, no reader yet |
 | Hospital visit detail pages | Out — rows keep their `links`; not read (the one account mapped had no visits) |
-| Requests to the clinic (`ClinicAltor.aspx`), the appointments application, pharmacy stock | Out — write-oriented or separate applications |
+| Requests to the clinic (`ClinicAltor.aspx`), pharmacy stock | Out — write-oriented or separate applications |
+| Appointments: reschedule in place, nurse, blood test, flu vaccine, waiting lists | Out — book and cancel cover a family doctor, a pediatrician and specialists only |
 | Medicine-to-door, pharmacy consultation | Out |
-| Family / linked-member switch | Refused (never post FamilySlider `au`/`cu`) |
 
 ## Explicitly out of scope
 
 - CAPTCHA / Imperva / SMS bypass
-- Family member switching
-- Booking, payments, profile updates, prescription purchase writes
+- Payments, profile updates, prescription purchase writes
 - Clinical advice
 - Publishing `@clalit/core` as a public Node library / SDK

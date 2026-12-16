@@ -29,13 +29,16 @@ import {
   labOrderRefSchema,
   prescriptionIssueStatusSchema,
   refSchema,
+  getClient,
 } from "./tools.js";
+import { APPOINTMENT_TOOLS, MEMBER_PROPERTY, callAppointmentTool } from "./appointment-tools.js";
 
 const INSTRUCTIONS = [
-  "Unofficial Clalit own-account reader (read-only).",
+  "Unofficial Clalit client: reads records, and books or cancels appointments, for the signed-in person and their linked family members.",
   "Unaffiliated with Clalit Health Services.",
   "Tools: list_labs → get_lab_result / get_lab_document; list_prescriptions → get_prescription_issue_status; list_lab_orders → get_lab_order; list_documents → get_document (visit summaries, hospital summaries, …); list_records → get_record_document / get_hospital_lab_result (diagnoses, sensitivities, medications, imaging, hospital visits and labs, referrals, appointments, recommendations, vaccinations, blood type).",
-  "Never invent portal query params. Never switch family members.",
+  "Never invent portal query params. To act for a family member (a child), pass `member` with a first name from list_family_members; omit it for the signed-in person.",
+  "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat.",
   "Sign-in is interactive CAPTCHA+SMS on the user's machine; Imperva blocks datacenter IPs.",
   "Preserve Hebrew source text, units, ranges, and dates. Lab PDFs are original bytes; prescription/lab-order PDFs are out of scope.",
   "Lab PDFs, document PDFs, imaging reports and referrals are original bytes; prescription/lab-order PDFs are out of scope.",
@@ -59,8 +62,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
     },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
+  const readerTools: Tool[] = [
       {
         name: "list_labs",
         description:
@@ -228,35 +230,21 @@ export function createMcpServer(extra?: ExtraTools): Server {
           required: ["ref"],
         },
       },
-      ...(extra?.tools ?? []),
-    ],
+  ];
+  const forMember = (tool: Tool): Tool =>
+    tool.name === "list_family_members"
+      ? tool
+      : { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, member: MEMBER_PROPERTY } } };
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [...[...readerTools, ...APPOINTMENT_TOOLS].map(forMember), ...(extra?.tools ?? [])],
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = request.params.name;
     const args = request.params.arguments ?? {};
     try {
-      let result: unknown = await extra?.call(name, args);
-      if (result !== undefined) {
-        /* answered by an extra tool */
-      } else if (name === "list_labs") result = await listLabsTool(listLabsSchema.parse(args));
-      else if (name === "get_lab_result") result = await getLabResultTool(refSchema.parse(args));
-      else if (name === "get_lab_document")
-        result = await getLabDocumentTool(documentSchema.parse(args));
-      else if (name === "list_prescriptions")
-        result = await listPrescriptionsTool(listPrescriptionsSchema.parse(args));
-      else if (name === "get_prescription_issue_status")
-        result = await getPrescriptionIssueStatusTool(prescriptionIssueStatusSchema.parse(args));
-      else if (name === "list_lab_orders") result = await listLabOrdersTool();
-      else if (name === "get_lab_order")
-        result = await getLabOrderTool(labOrderRefSchema.parse(args));
-      else if (name === "list_documents")
-        result = await listDocumentsTool(listDocumentsSchema.parse(args));
-      else if (name === "get_document") result = await getDocumentTool(documentRefSchema.parse(args));
-      else if (name === "list_records") result = await listRecordsTool(listRecordsSchema.parse(args));
-      else if (name === "get_record_document") result = await getRecordDocumentTool(recordRefSchema.parse(args));
-      else if (name === "get_hospital_lab_result") result = await getHospitalLabResultTool(hospitalLabLinkSchema.parse(args));
-      else throw new Error(`Unknown tool: ${name}`);
+      const result = (await extra?.call(name, args)) ?? (await callAppointmentTool(name, args)) ?? (await callReaderTool(name, args));
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };
@@ -270,4 +258,33 @@ export function createMcpServer(extra?: ExtraTools): Server {
   });
 
   return server;
+}
+
+/** The record readers, run with the call's family member selected. */
+async function callReaderTool(name: string, raw: Record<string, unknown>): Promise<unknown> {
+  const { member, ...args } = raw;
+  if (member !== undefined && typeof member !== "string") throw new Error("member must be a first name.");
+  const client = await getClient();
+  return client.asMember(member, async () => {
+    let result: unknown;
+    if (name === "list_labs") result = await listLabsTool(listLabsSchema.parse(args));
+    else if (name === "get_lab_result") result = await getLabResultTool(refSchema.parse(args));
+    else if (name === "get_lab_document")
+      result = await getLabDocumentTool(documentSchema.parse(args));
+    else if (name === "list_prescriptions")
+      result = await listPrescriptionsTool(listPrescriptionsSchema.parse(args));
+    else if (name === "get_prescription_issue_status")
+      result = await getPrescriptionIssueStatusTool(prescriptionIssueStatusSchema.parse(args));
+    else if (name === "list_lab_orders") result = await listLabOrdersTool();
+    else if (name === "get_lab_order")
+      result = await getLabOrderTool(labOrderRefSchema.parse(args));
+    else if (name === "list_documents")
+      result = await listDocumentsTool(listDocumentsSchema.parse(args));
+    else if (name === "get_document") result = await getDocumentTool(documentRefSchema.parse(args));
+    else if (name === "list_records") result = await listRecordsTool(listRecordsSchema.parse(args));
+    else if (name === "get_record_document") result = await getRecordDocumentTool(recordRefSchema.parse(args));
+    else if (name === "get_hospital_lab_result") result = await getHospitalLabResultTool(hospitalLabLinkSchema.parse(args));
+    else throw new Error(`Unknown tool: ${name}`);
+    return result;
+  });
 }

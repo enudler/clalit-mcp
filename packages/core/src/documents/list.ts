@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import { PORTAL_ORIGIN } from "../constants.js";
 import { ParseError, ReauthenticationRequired } from "../errors.js";
+import { openRef, signRef } from "../ref-signing.js";
 import { looksLikeLoginPage } from "../webforms.js";
 import { documentSource } from "./sources.js";
 import type { DocumentListItem, DocumentRef } from "./types.js";
@@ -40,12 +41,12 @@ function isActionData(value: unknown): value is string {
 }
 
 export function encodeDocumentRef(ref: DocumentRef): string {
-  return Buffer.from(JSON.stringify(ref), "utf8").toString("base64url");
+  return signRef(JSON.stringify(ref));
 }
 
 export function decodeDocumentRef(token: string): DocumentRef {
   try {
-    const raw = JSON.parse(Buffer.from(token, "base64url").toString("utf8")) as Partial<DocumentRef>;
+    const raw = JSON.parse(openRef(token)) as Partial<DocumentRef>;
     if (typeof raw.source !== "string" || !documentSource(raw.source)) throw new Error("source");
     if (typeof raw.actionUrl !== "string" || !ACTION_URL_RE.test(raw.actionUrl)) throw new Error("url");
     if (raw.actionData !== undefined && !isActionData(raw.actionData)) throw new Error("data");

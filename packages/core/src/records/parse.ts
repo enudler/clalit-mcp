@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
 import { ParseError, ReauthenticationRequired, UpstreamError } from "../errors.js";
+import { openRef, signRef } from "../ref-signing.js";
 import { looksLikeLoginPage } from "../webforms.js";
 export { selectOptions } from "../documents/list.js";
 import { recordSource, type RecordSource } from "./sources.js";
@@ -40,12 +41,12 @@ function isActionData(value: unknown): value is string {
 }
 
 export function encodeRecordRef(ref: RecordRef): string {
-  return Buffer.from(JSON.stringify(ref), "utf8").toString("base64url");
+  return signRef(JSON.stringify(ref));
 }
 
 export function decodeRecordRef(token: string): RecordRef {
   try {
-    const raw = JSON.parse(Buffer.from(token, "base64url").toString("utf8")) as Partial<RecordRef>;
+    const raw = JSON.parse(openRef(token)) as Partial<RecordRef>;
     if (typeof raw.source !== "string" || !recordSource(raw.source)) throw new Error("source");
     if (typeof raw.actionUrl !== "string" || !ACTION_URL_RE.test(raw.actionUrl)) throw new Error("url");
     if (raw.actionData !== undefined && !isActionData(raw.actionData)) throw new Error("data");

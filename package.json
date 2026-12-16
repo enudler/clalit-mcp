@@ -2,7 +2,7 @@
   "name": "clalit-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "CLI and MCP server for reading your own Clalit Health Services lab records, prescriptions, and lab orders.",
+  "description": "CLI and MCP server for Clalit Health Services: records for you and your linked family members, and appointment booking.",
   "keywords": [
     "clalit",
     "mcp",
@@ -16,13 +16,13 @@
   ],
   "license": "MIT",
   "author": "Netanel Avraham (https://github.com/netanelavr)",
-  "homepage": "https://github.com/netanelavr/clalit-mcp#readme",
+  "homepage": "https://github.com/enudler/clalit-mcp#readme",
   "bugs": {
-    "url": "https://github.com/netanelavr/clalit-mcp/issues"
+    "url": "https://github.com/enudler/clalit-mcp/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/netanelavr/clalit-mcp.git"
+    "url": "git+https://github.com/enudler/clalit-mcp.git"
   },
   "engines": {
     "node": ">=20.0.0"

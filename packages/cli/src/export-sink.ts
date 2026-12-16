@@ -7,9 +7,9 @@ import type { ExportSink } from "@clalit/core";
 export function folderSink(dir: string): ExportSink {
   const write = async (rel: string, data: string | Uint8Array) => {
     const path = join(dir, rel);
-    await mkdir(dirname(path), { recursive: true });
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const tmp = `${path}.${process.pid}.part`;
-    await writeFile(tmp, data);
+    await writeFile(tmp, data, { mode: 0o600 });
     await rename(tmp, path);
   };
   return {

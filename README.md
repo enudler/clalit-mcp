@@ -1,6 +1,8 @@
 # Clalit Health
 
-**Read your own Clalit records (lab results, prescriptions, lab orders) from a CLI or an AI assistant (MCP).**
+**Read Clalit records (lab results, prescriptions, lab orders) for yourself and your linked family members, and find, book and cancel appointments, from an AI assistant (MCP). The CLI covers the reads.**
+
+Private copy of [netanelavr/clalit-mcp](https://github.com/netanelavr/clalit-mcp), which is read-only and own-record only by design; family members and appointments are added here.
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -28,8 +30,8 @@ npx skills add netanelavr/clalit-mcp
 
 ## Terms of use
 
-- **Own account only.** Never use this against someone else's record.
-- **Read-only.** No booking, payments, profile writes, or prescription requests.
+- **Your account only.** It acts for the person who signed in and the family members Clalit Online already lets that person act for (children). Never use it against anyone else's record.
+- **The only writes are booking and cancelling an appointment.** Each takes two calls: a preview, then a one-time confirmation code. No payments, profile writes, or prescription requests.
 - **No CAPTCHA / bot / Imperva bypass.** You solve CAPTCHA and enter the SMS OTP yourself.
 - **Residential machine.** Datacenter and many cloud IPs get Imperva Error 16; log in on your own Mac / home network.
 - **Session file is secret.** Stored mode `0600` under `~/.config/clalit-mcp/`. Never commit or paste it.
@@ -37,7 +39,7 @@ npx skills add netanelavr/clalit-mcp
 ## Install
 
 ```sh
-git clone https://github.com/netanelavr/clalit-mcp.git
+git clone https://github.com/enudler/clalit-mcp.git
 cd clalit-mcp
 npm install
 npm test
@@ -133,6 +135,10 @@ A session made with `login` is picked up. Without one, the tools answer with a l
 | `list_lab_orders`, `get_lab_order` | Lab orders and one order's detail |
 | `list_documents`, `get_document` | Visit summaries, hospital summaries, medical approvals, Form 17, and their PDFs |
 | `list_records`, `get_record_document`, `get_hospital_lab_result` | Diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external) with their PDFs, hospital visits, hospital labs and their result pages, referrals with their PDFs, upcoming appointments, the portal's recommendations, vaccinations, blood type |
+| `list_family_members` | First names of the people the account can act for. Every other tool takes `member` (one of those names); without it, the signed-in person |
+| `list_appointments` | Upcoming appointments, from the appointments application |
+| `list_specializations`, `search_doctors`, `find_appointment_slots` | Specialist professions, doctors by profession and city, and free slots (a specialist's, or the member's family or pediatric clinic) |
+| `book_appointment`, `cancel_appointment` | **Writes.** A first call previews and returns a confirmation code; a second call with the code does it |
 | `clalit_login`, `clalit_session_status`, `clalit_logout` | The sign-in link, whether a session is live and until when, and sign-out |
 
 ## Mapping the portal: `tools/sitemap.mts`

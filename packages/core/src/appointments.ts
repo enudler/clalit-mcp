@@ -1,0 +1,512 @@
+/**
+ * The portal's appointments application ("Zimunet"): upcoming visits, free
+ * slots, booking and cancelling. It is a separate application on the portal
+ * origin that the portal signs the selected family member into.
+ *
+ * Slot and visit ids are minted per listing and go stale with the next one, so
+ * nothing here hands an id out: a booking or a cancellation names the visit by
+ * date, time and doctor and is resolved again inside the same call.
+ */
+import * as cheerio from "cheerio";
+import { PORTAL_ORIGIN } from "./constants.js";
+import { ClalitError, ParseError, ReauthenticationRequired } from "./errors.js";
+import { FamilyError, type FamilyScope } from "./family.js";
+import type { ClalitTransport } from "./transport.js";
+import { readText } from "./transport.js";
+
+const TAMUZ = "/OnlineWeb/Services/Tamuz/TamuzTransfer.aspx";
+const TAMUZ_HANDOVER = "/OnlineWeb/Services/Tamuz/TamuzTransferContentByService.aspx?MethodName=TransferWithAuth";
+const ZIMUNET_LOGIN = "/Zimunet/Visits/Login";
+const ZIMUNET_HOME = "/Zimunet/";
+const FAMILY_SLOTS = "/Zimunet/AvailableVisit/Family/Family";
+const DIARY = "/Zimunet/Diary";
+const SEARCH_DIARIES = "/Zimunet/Diary/SearchDiaries";
+const NO_VISIT = "00000000-0000-0000-0000-000000000000";
+
+/** The only paths that change anything. A link from the portal is followed as a write only when it matches. */
+const CREATE_PATH = /^\/Zimunet\/AvailableVisit\/Create(Family)?\/[\w-]+$/;
+const CANCEL_PATH = /^\/Zimunet\/Visit\/Cancel\/[\w-]+$/;
+const VISIT_TYPE_DIALOG_PATH = /^\/Zimunet\/AvailableVisit\/ShowSelect\w+VisitType$/;
+const CANCEL_DIALOG_PATH = /^\/Zimunet\/Visit\/ShowCancelVisit\/[\w-]+$/;
+const SLOTS_PAGE_PATH = /^\/Zimunet\/AvailableVisit\/Index\/[\w-]+$/;
+
+const DATE_RE = /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/;
+
+export class AppointmentError extends ClalitError {
+  constructor(message: string) {
+    super("APPOINTMENT", message);
+  }
+}
+
+export interface Visit {
+  date: string;
+  time: string;
+  doctor: string;
+  profession: string;
+  clinic: string;
+  address?: string;
+  phone?: string;
+  canCancel: boolean;
+}
+
+export interface Slot {
+  time: string;
+  doctor: string;
+  profession?: string;
+  clinic?: string;
+}
+
+export interface SlotsResult {
+  /** What the slots are for, as the portal titles the page (a doctor, or family and pediatric medicine). */
+  title: string;
+  clinic?: string;
+  /** The day the slots are of (dd.MM.yyyy); absent when the portal showed no day. */
+  date?: string;
+  /** Days with free slots in the month of `date` (dd.MM.yyyy). */
+  availableDays: string[];
+  slots: Slot[];
+  message?: string;
+}
+
+export interface Specialization {
+  code: string;
+  name: string;
+}
+
+export interface DoctorResult {
+  doctor: string;
+  profession: string;
+  clinic: string;
+  address?: string;
+  distance?: string;
+  phone?: string;
+  nextAvailable?: string;
+}
+
+export interface DoctorSearch {
+  /** A name or code from `specializations()`. */
+  specialization: string;
+  /** Defaults to the member's home city. */
+  city?: string;
+  doctorName?: string;
+  /** Include nearby towns (the portal's default). */
+  nearby?: boolean;
+  /** The portal lists a handful of results a page; 1 when omitted. */
+  page?: number;
+}
+
+/** Whose diary: the member's family or pediatric clinic, or one specialist found by a search. */
+export type SlotTarget = { kind: "family" } | ({ kind: "specialist"; doctor: string; clinic?: string } & DoctorSearch);
+
+export type VisitType = "clinic" | "phone" | "video";
+
+export interface BookRequest {
+  date: string;
+  time: string;
+  /** Needed when several doctors have a slot at that time. */
+  doctor?: string;
+  visitType?: VisitType;
+}
+
+export interface VisitSelector {
+  date: string;
+  time: string;
+  doctor?: string;
+}
+
+export interface ChangeResult {
+  /** False for a preview: nothing was sent. */
+  done: boolean;
+  /** The family member the change is for (absent on an account with no linked members). */
+  member?: string;
+  summary: string;
+  /** After a booking, the visit as the portal now lists it. */
+  visit?: Visit;
+}
+
+const text = (s: string): string => s.replace(/\s+/g, " ").trim();
+const afterColon = (s: string): string => text(s.slice(s.indexOf(":") + 1));
+const pad = (date: string): string => {
+  const m = DATE_RE.exec(date);
+  return m ? `${m[1]!.padStart(2, "0")}.${m[2]!.padStart(2, "0")}.${m[3]}` : date;
+};
+/** The portal cuts long names short in lists, so either may be the prefix of the other. */
+const sameName = (a: string, b: string): boolean => {
+  const x = text(a), y = text(b);
+  return x !== "" && y !== "" && (x.includes(y) || y.includes(x));
+};
+
+export function parseGreetingName(html: string): string {
+  return text(cheerio.load(html)("h2.greeting span").first().text());
+}
+
+type LinkedVisit = Visit & { cancelLink?: string };
+
+export function parseVisits(html: string): LinkedVisit[] {
+  const $ = cheerio.load(html);
+  return $("#futureVisitsSection li.visit")
+    .map((_, li) => {
+      const el = $(li);
+      const when = el.find("span.visitDateTime").map((__, s) => text($(s).text())).get();
+      const details = el.find(".futureVisitLeftColumn div.clinicDetails").map((__, d) => text($(d).text())).get();
+      const address = details.find((d) => d.startsWith("כתובת"));
+      const phone = text(el.find(".clinicTelephone").first().text());
+      const cancelLink = el.find("a.cancelVisitButton").attr("data-action-link");
+      return {
+        date: pad(when[0] ?? ""),
+        time: when[1] ?? "",
+        doctor: text(el.find(".doctorName").first().text()),
+        profession: text(el.find(".professionName").first().text()),
+        clinic: text(el.find("a.clinicDetails").first().text()),
+        ...(address ? { address: afterColon(address) } : {}),
+        ...(phone ? { phone } : {}),
+        canCancel: Boolean(cancelLink),
+        ...(cancelLink ? { cancelLink } : {}),
+      };
+    })
+    .get();
+}
+
+type LinkedSlot = Slot & { link: string; direct: boolean };
+
+/** Slots of one day: the `#queues` block of a slots page, or the fragment the day and month calls answer with. */
+export function parseSlots(html: string): { date?: string; slots: LinkedSlot[] } {
+  const $ = cheerio.load(html);
+  const scope = $("#queues").length ? $("#queues") : $("body");
+  const header = DATE_RE.exec(scope.find("header").first().text());
+  const slots = scope
+    .find("li[data-doctor-license]")
+    .map((_, li) => {
+      const el = $(li);
+      const a = el.find("a[data-action-link]").first();
+      const profession = el.attr("data-family-doctor-profession");
+      const clinic = el.find(".clinicName").text();
+      return {
+        time: text(el.children("span").first().text()),
+        doctor: text(el.find(".doctorName").text()),
+        ...(profession ? { profession } : {}),
+        ...(clinic ? { clinic: afterColon(clinic) } : {}),
+        link: a.attr("data-action-link") ?? "",
+        direct: a.hasClass("createVisitButton"),
+      };
+    })
+    .get()
+    .filter((s) => s.time && s.link);
+  return { ...(header ? { date: pad(header[0]) } : {}), slots };
+}
+
+interface SlotsContext {
+  title: string;
+  clinic?: string;
+  visitId: string;
+  professionType: string;
+  availableDays: string[];
+  message?: string;
+}
+
+export function parseSlotsContext(html: string): SlotsContext {
+  const $ = cheerio.load(html);
+  const days = /availableDays:\s*\[([^\]]*)\]/.exec(html)?.[1] ?? "";
+  const professionType = /professionType:\s*'(\w+)'/.exec(html)?.[1];
+  if (!professionType || !$("#queues").length) {
+    throw new ParseError("NO_SLOTS_PAGE", text($("#messagesContainer, #availableVisitsMessage, .content").text()) || "The portal did not open a slots page.");
+  }
+  const clinic = text($("#availableVisitsClinicDetails").text());
+  const message = text($("#availableVisitsMessage").text());
+  return {
+    title: text($("#diaryName").text()),
+    ...(clinic ? { clinic } : {}),
+    visitId: /visitId:\s*'([\w-]+)'/.exec(html)?.[1] ?? NO_VISIT,
+    professionType,
+    availableDays: [...days.matchAll(/\d{1,2}\.\d{1,2}\.\d{4}/g)].map((m) => pad(m[0])),
+    ...(message ? { message } : {}),
+  };
+}
+
+export function parseSpecializations(html: string): { items: Array<Specialization & { group: string }>; defaultCity: string } {
+  const $ = cheerio.load(html);
+  const items = $("#SelectedSpecializationCode option")
+    .map((_, o) => {
+      const groups = /\d+/.exec($(o).attr("data-groups") ?? "");
+      return { code: $(o).attr("value") ?? "", name: text($(o).text()), group: groups?.[0] ?? "0" };
+    })
+    .get()
+    .filter((s) => s.code !== "0" && s.name);
+  return { items, defaultCity: $("#SelectedCityName").attr("value") ?? "" };
+}
+
+type LinkedDoctor = DoctorResult & { link?: string };
+
+export function parseDoctors(fragment: string): { summary: string; doctors: LinkedDoctor[] } {
+  const $ = cheerio.load(fragment);
+  const doctors = $("li.diary")
+    .map((_, li) => {
+      const el = $(li);
+      const details = el.find(".diaryClinic div.clinicDetails").map((__, d) => text($(d).text())).get();
+      const address = details.find((d) => d.startsWith("כתובת"));
+      const distance = details.find((d) => d.startsWith("מרחק"));
+      const phone = text(el.find(".clinicTelephone").first().text());
+      const next = DATE_RE.exec(el.find("span.visitDateTime").first().text());
+      const link = el.find("a.diaryButton").attr("data-action-link");
+      return {
+        doctor: text(el.find(".doctorName").first().text()),
+        profession: text(el.find(".professionName").first().text()),
+        clinic: text(el.find(".diaryClinic a.clinicDetails").first().text()),
+        ...(address ? { address: afterColon(address) } : {}),
+        ...(distance ? { distance: afterColon(distance) } : {}),
+        ...(phone ? { phone } : {}),
+        ...(next ? { nextAvailable: pad(next[0]) } : {}),
+        ...(link ? { link } : {}),
+      };
+    })
+    .get();
+  return { summary: text($("h2").first().text()), doctors };
+}
+
+interface AjaxAnswer {
+  errorType: number;
+  data: unknown;
+  message?: unknown;
+}
+
+const htmlText = (value: unknown): string => (typeof value === "string" ? text(cheerio.load(value).text()) : "");
+/** What the application said in words, when an answer carries a message in place of a result. */
+const said = (answer: AjaxAnswer): string => htmlText(answer.data) || htmlText(answer.message);
+
+export class ClalitAppointments {
+  constructor(
+    private readonly transport: ClalitTransport,
+    private readonly family: FamilyScope,
+  ) {}
+
+  list(member?: string): Promise<Visit[]> {
+    return this.family.run(member, async (selected) => parseVisits(await this.#enter(selected)).map(({ cancelLink: _, ...visit }) => visit));
+  }
+
+  specializations(member?: string): Promise<Specialization[]> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      return parseSpecializations(await this.#page(DIARY)).items.map(({ code, name }) => ({ code, name }));
+    });
+  }
+
+  /** One page of the portal's results; narrow with a doctor name or a city, or ask for the next page. */
+  searchDoctors(member: string | undefined, query: DoctorSearch): Promise<{ summary: string; doctors: DoctorResult[] }> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      const found = await this.#search(query);
+      return { summary: found.summary, doctors: found.doctors.map(({ link: _, ...doctor }) => doctor) };
+    });
+  }
+
+  slots(member: string | undefined, target: SlotTarget, date?: string): Promise<SlotsResult> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      const found = await this.#slots(target, date);
+      return { ...found, slots: found.slots.map(({ link: _, direct: __, ...slot }) => slot) };
+    });
+  }
+
+  /** Books one free slot. With `execute` false nothing is sent: the answer is what would be booked. */
+  book(member: string | undefined, target: SlotTarget, request: BookRequest, execute: boolean): Promise<ChangeResult> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      const date = pad(request.date);
+      const visitType = request.visitType ?? "clinic";
+      const found = await this.#slots(target, date);
+      const matches = found.slots.filter((s) => s.time === request.time && (!request.doctor || sameName(s.doctor, request.doctor)));
+      if (matches.length !== 1) {
+        throw new AppointmentError(
+          matches.length > 1
+            ? `Several doctors have a slot at ${request.time} on ${date}: ${matches.map((s) => s.doctor).join(", ")}. Name the doctor.`
+            : `No free slot at ${request.time} on ${date}. Free that day: ${found.slots.map((s) => s.time).join(", ") || "none"}.`,
+        );
+      }
+      const slot = matches[0]!;
+      const summary = [
+        selected ? `for ${selected}` : "",
+        `${slot.doctor || found.title}${slot.profession ? ` (${slot.profession})` : ""}`,
+        `${date} ${slot.time}`,
+        slot.clinic ?? found.clinic ?? "",
+        visitType,
+      ].filter(Boolean).join(" | ");
+      if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
+
+      let createLink = slot.link;
+      if (!slot.direct) {
+        const dialog = await this.#ajax(this.#link(slot.link, VISIT_TYPE_DIALOG_PATH));
+        const wanted = { clinic: /Regular|Clinic/i, phone: /Phone/i, video: /Video/i }[visitType];
+        const $ = cheerio.load(String(dialog.data));
+        const options = $("a[id*='VisitType_'][data-action-link]").map((_, a) => ({ id: $(a).attr("id")!, link: $(a).attr("data-action-link")! })).get();
+        const option = options.find((o) => wanted.test(o.id));
+        if (!option) throw new AppointmentError(`This slot is not offered as a ${visitType} visit. Offered: ${options.map((o) => o.id.replace(/^btn\w+?VisitType_/, "")).join(", ") || "none"}.`);
+        createLink = option.link;
+      } else if (visitType !== "clinic") {
+        throw new AppointmentError("This slot is an in-clinic visit only.");
+      }
+      const answer = await this.#ajax(this.#link(createLink, CREATE_PATH));
+
+      const visit = parseVisits(await this.#page(ZIMUNET_HOME)).find((v) => v.date === date && v.time === slot.time);
+      if (!visit) {
+        throw new AppointmentError(`No visit on ${date} at ${slot.time} is listed after the request. The portal said: ${said(answer) || "nothing"}. Check the appointments list before trying again.`);
+      }
+      const { cancelLink: _, ...booked } = visit;
+      return { done: true, ...(selected ? { member: selected } : {}), summary, visit: booked };
+    });
+  }
+
+  /** Cancels one upcoming visit. With `execute` false nothing is sent: the answer is what would be cancelled. */
+  cancel(member: string | undefined, selector: VisitSelector, execute: boolean): Promise<ChangeResult> {
+    return this.family.run(member, async (selected) => {
+      const date = pad(selector.date);
+      const matches = parseVisits(await this.#enter(selected)).filter(
+        (v) => v.date === date && v.time === selector.time && (!selector.doctor || sameName(v.doctor, selector.doctor)),
+      );
+      if (matches.length !== 1) throw new AppointmentError(`${matches.length || "No"} upcoming visit(s) on ${date} at ${selector.time}.`);
+      const visit = matches[0]!;
+      if (!visit.cancelLink) throw new AppointmentError("The portal does not offer cancelling this visit online.");
+      const dialog = await this.#ajax(this.#link(visit.cancelLink, CANCEL_DIALOG_PATH));
+      const $ = cheerio.load(String(dialog.data));
+      const summary = [selected ? `for ${selected}` : "", text($("#visitSummary").text())].filter(Boolean).join(" | ");
+      const confirm = $("#cancelVisitButtonOk").attr("data-action-link");
+      if (!confirm) throw new ParseError("NO_CANCEL_BUTTON", "The portal's cancel dialog has no confirm button.");
+      if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
+
+      const answer = await this.#ajax(this.#link(confirm, CANCEL_PATH));
+      const still = parseVisits(await this.#page(ZIMUNET_HOME)).some((v) => v.date === date && v.time === selector.time);
+      if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
+      return { done: true, ...(selected ? { member: selected } : {}), summary };
+    });
+  }
+
+  /**
+   * Signs the selected member into Zimunet, as opening "appointments" in the
+   * portal does, and returns its landing page. Fails closed when Zimunet greets
+   * anyone but the member the call is for.
+   */
+  async #enter(expected: string | undefined): Promise<string> {
+    await readText(await this.transport.request(PORTAL_ORIGIN + TAMUZ));
+    const handover = await readText(await this.transport.request(PORTAL_ORIGIN + TAMUZ_HANDOVER));
+    const $ = cheerio.load(handover);
+    const form = $("form").first();
+    if (new URL(form.attr("action") ?? "", PORTAL_ORIGIN).href !== PORTAL_ORIGIN + ZIMUNET_LOGIN) {
+      throw new ParseError("NO_HANDOVER", "The portal did not offer the appointments hand-over form.");
+    }
+    const body = new URLSearchParams();
+    form.find("input[name]").each((_, el) => body.set($(el).attr("name")!, $(el).attr("value") ?? ""));
+    const res = await this.transport.request(PORTAL_ORIGIN + ZIMUNET_LOGIN, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+    await res.arrayBuffer();
+    const home = await this.#page(ZIMUNET_HOME);
+    const greeted = parseGreetingName(home);
+    if (!greeted) throw new ReauthenticationRequired();
+    if (expected !== undefined && greeted !== expected) {
+      throw new FamilyError(`The appointments application opened for "${greeted}", not "${expected}". Nothing was done.`);
+    }
+    return home;
+  }
+
+  async #slots(target: SlotTarget, date: string | undefined): Promise<Omit<SlotsResult, "slots"> & { slots: LinkedSlot[] }> {
+    let path = FAMILY_SLOTS;
+    if (target.kind === "specialist") {
+      // The list is paged, so the search is narrowed to the doctor: the first word after the title is what the portal's name filter takes.
+      const word = text(target.doctor).split(" ").find((w) => !/["'׳״.]/.test(w));
+      const found = await this.#search({ ...target, ...(target.doctorName ?? word ? { doctorName: target.doctorName ?? word! } : {}) });
+      const matches = found.doctors.filter((d) => d.link && sameName(d.doctor, target.doctor) && (!target.clinic || sameName(d.clinic, target.clinic)));
+      if (matches.length !== 1) {
+        throw new AppointmentError(
+          `${matches.length || "No"} doctor(s) match "${target.doctor}"${target.clinic ? ` at "${target.clinic}"` : ""}. Found: ${found.doctors.map((d) => `${d.doctor} (${d.clinic})`).join("; ") || "none"}.`,
+        );
+      }
+      path = this.#link(matches[0]!.link!, SLOTS_PAGE_PATH);
+    }
+    const page = await this.#page(path);
+    const context = parseSlotsContext(page);
+    let shown = parseSlots(page);
+    let availableDays = context.availableDays;
+    const wanted = date ? pad(date) : undefined;
+    if (wanted && wanted !== shown.date) {
+      const [, day, month, year] = DATE_RE.exec(wanted) ?? [];
+      if (!day) throw new AppointmentError("Dates are dd.MM.yyyy.");
+      const query = `id=${context.visitId}&professionType=${context.professionType}&month=${Number(month)}&year=${year}&isUpdateVisit=False`;
+      if (!shown.date || shown.date.slice(3) !== wanted.slice(3)) {
+        const monthly = (await this.#ajax(`/Zimunet/AvailableVisit/GetMonthlyAvailableVisit?${query}`)).data as { availableDays?: string[] } | null;
+        availableDays = (monthly?.availableDays ?? []).map(pad);
+      }
+      shown = { date: wanted, slots: [] };
+      if (availableDays.includes(wanted)) {
+        const daily = (await this.#ajax(`/Zimunet/AvailableVisit/GetDailyAvailableVisit?${query}&day=${Number(day)}`)).data as { dailyAvailableVisits?: string };
+        const parsed = parseSlots(daily.dailyAvailableVisits ?? "");
+        if (parsed.date === wanted) shown = parsed;
+      }
+    }
+    return {
+      title: context.title,
+      ...(context.clinic ? { clinic: context.clinic } : {}),
+      ...(shown.date ? { date: shown.date } : {}),
+      availableDays,
+      slots: shown.slots.map((s) => (s.doctor ? s : { ...s, doctor: context.title })),
+      ...(context.message ? { message: context.message } : {}),
+    };
+  }
+
+  async #search(query: DoctorSearch): Promise<{ summary: string; doctors: LinkedDoctor[] }> {
+    const form = parseSpecializations(await this.#page(DIARY));
+    const wanted = text(query.specialization);
+    const spec = form.items.find((s) => s.code === wanted || s.name === wanted);
+    if (!spec) throw new AppointmentError(`Unknown specialization "${wanted}". Known: ${form.items.map((s) => s.name).join(", ")}.`);
+    const body = new URLSearchParams({
+      SelectedGroupCode: spec.group,
+      SelectedSpecializationCode: spec.code,
+      SelectedCityName: query.city ?? form.defaultCity,
+      IsSearchDiariesByDistricts: String(query.nearby ?? true),
+      SelectedDoctorName: query.doctorName ?? "",
+    });
+    let answer = await this.#ajax(SEARCH_DIARIES, body);
+    if (query.page && query.page > 1) answer = await this.#ajax(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`);
+    return typeof answer.data === "string" ? parseDoctors(answer.data) : { summary: said(answer), doctors: [] };
+  }
+
+  /** A portal-issued link, kept only when it stays on the portal and its path is the one expected. */
+  #link(link: string, expected: RegExp): string {
+    const url = new URL(link, PORTAL_ORIGIN);
+    if (url.origin !== PORTAL_ORIGIN || !expected.test(url.pathname)) {
+      throw new ParseError("UNEXPECTED_LINK", "The portal offered a link this client does not follow.");
+    }
+    return url.pathname + url.search;
+  }
+
+  #request(path: string, body?: URLSearchParams): Promise<Response> {
+    const url = new URL(path, PORTAL_ORIGIN);
+    if (!body) url.searchParams.set("_", String(Date.now()));
+    return this.transport.request(url.toString(), {
+      ...(body ? { method: "POST", body: body.toString() } : {}),
+      headers: {
+        "x-requested-with": "XMLHttpRequest",
+        accept: "application/json, text/javascript, */*; q=0.01",
+        "content-type": body ? "application/x-www-form-urlencoded; charset=UTF-8" : "application/json",
+        referer: PORTAL_ORIGIN + ZIMUNET_HOME,
+      },
+    });
+  }
+
+  async #page(path: string): Promise<string> {
+    return readText(await this.#request(path));
+  }
+
+  async #ajax(path: string, body?: URLSearchParams): Promise<AjaxAnswer> {
+    const raw = await readText(await this.#request(path, body));
+    let answer: AjaxAnswer;
+    try {
+      answer = JSON.parse(raw) as AjaxAnswer;
+    } catch {
+      throw new ParseError("NOT_JSON", "The appointments application did not answer in its usual shape.");
+    }
+    if (answer.errorType === 2) throw new ReauthenticationRequired();
+    if (answer.errorType === 3) throw new AppointmentError(said(answer) || "The appointments application refused the request.");
+    return answer;
+  }
+}

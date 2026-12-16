@@ -808,8 +808,3 @@ function todayPortalDate(): string {
   const d = new Date();
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
 }
-
-/** Explicit refusal helper for any future family-member API. */
-export function refuseFamilySwitch(): never {
-  throw new OwnerScopeError();
-}

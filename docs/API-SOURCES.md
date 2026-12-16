@@ -14,9 +14,29 @@ Evidence from **redacted HAR notes** (path and field **names** only; raw HARs ar
 - `e-services.clalit.co.il` (primary)
 - `accessibility.clalit.co.il` (allowlisted; not required for MVP reads)
 
-## Owner scope
+## Family members
 
-- Family switch controls exist in HTML (`FamilySliderControl21$au`, `FamilySliderControl21$cu`). **MVP rule:** never set family switch; only follow detail links from the authenticated owner's own list pages.
+Observed live, Dec 2026. Every signed-in page carries the family tabs: `#PersonsList li`, the selected one with class `selectedUser`, each with a `.FirstNameTxt` and a `__doPostBack('…FamilySliderControl21$rptPersonList$ctlNN$lnkChild1','')` link. Posting that target to `FamilyHomePage.aspx` answers 302 back to it with the member selected. The selection is **server-side session state**: every later page, API call and the appointments hand-over is for that member until it is changed. Hidden `…$au` is the signed-in person and `…$cu` the selected one; they are equal only on the signed-in person's own tab. Readers still leave both out of their own postbacks, which the portal accepts for any selected member.
+
+## Appointments (Zimunet)
+
+A separate application on the portal origin. Observed live, Dec 2026.
+
+| Step | Method / path |
+| --- | --- |
+| Hand-over | `GET /OnlineWeb/Services/Tamuz/TamuzTransfer.aspx`, then `GET …/Tamuz/TamuzTransferContentByService.aspx?MethodName=TransferWithAuth` (a form with one `Parameters` field) → `POST /Zimunet/Visits/Login` → 302 `/Zimunet/` |
+| Landing | `GET /Zimunet/` — `h2.greeting span` (the member's first name), `#futureVisitsSection li.visit` |
+| Family / pediatric slots | `GET /Zimunet/AvailableVisit/Family/Family` — `#queues li[data-doctor-license]`; `availableDays`, `visitId`, `professionType` in the inline `z.init({…})` |
+| Another day / month | `GET /Zimunet/AvailableVisit/GetDailyAvailableVisit?id&professionType&day&month&year&isUpdateVisit`, `…/GetMonthlyAvailableVisit?id&professionType&month&year&isUpdateVisit` → JSON |
+| Specialist search | `GET /Zimunet/Diary` (the form and its options) → `POST /Zimunet/Diary/SearchDiaries` (`SelectedGroupCode`, `SelectedSpecializationCode`, `SelectedCityName`, `IsSearchDiariesByDistricts`, `SelectedDoctorName`) → JSON with `li.diary` items; `GET /Zimunet/Diary/Paging?pageNumber=N` |
+| A specialist's slots | `GET /Zimunet/AvailableVisit/Index/<id>?isUpdateVisit=False` (the result's `a.diaryButton`) |
+| Book, specialist | `GET /Zimunet/AvailableVisit/Create/<slot>?selectedZoharVisitType=…` (the slot's `a.createVisitButton`) |
+| Book, family | `GET /Zimunet/AvailableVisit/ShowSelectOmryVisitType?availableQueueId&currentVisitId` (a dialog) → `GET /Zimunet/AvailableVisit/CreateFamily/<id>?selectedVisitType=RegularVisit` or `PhoneCallVisit_…` |
+| Cancel | `GET /Zimunet/Visit/ShowCancelVisit/<id>` (a dialog with `#visitSummary`) → `GET /Zimunet/Visit/Cancel/<id>` |
+
+- Calls are the application's own ajax: `X-Requested-With: XMLHttpRequest`, a `_=<ms>` cache-buster, and a JSON answer `{ errorType, data, message }` with `errorType` 0 success, 1 information, 2 authorization, 3 application error.
+- Visit and slot ids are minted per listing: listing another day makes the earlier day's slot ids answer "temporary fault". A booking therefore lists the day and follows the slot's link in the same run.
+- The answers to `Create`, `CreateFamily` and `Cancel` are **not yet observed** (no booking or cancellation has been made through this client); the result is taken from the visits list read afterwards.
 
 ## Labs
 

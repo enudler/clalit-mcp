@@ -138,10 +138,10 @@ export class SessionManager {
   /** Only the hosts the link names: a page another site rebinds to 127.0.0.1 gets nothing. */
   #hostAllowed(req: IncomingMessage): boolean {
     const host = (req.headers.host ?? "").toLowerCase();
+    // Behind a reverse proxy the page may listen on every interface, where a loopback name proves nothing.
+    if (this.#fixedUrl) return host === new URL(this.#fixedUrl).host.toLowerCase();
     const name = host.replace(/:\d+$/, "");
-    if (name === "localhost" || name === "127.0.0.1" || name === "[::1]") return true;
-    if (!this.#fixedUrl) return false;
-    return host === new URL(this.#fixedUrl).host.toLowerCase();
+    return name === "localhost" || name === "127.0.0.1" || name === "[::1]";
   }
 
   async #handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
