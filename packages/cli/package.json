@@ -2,7 +2,7 @@
   "name": "@clalit/cli",
   "version": "0.1.0",
   "private": true,
-  "description": "CLI for reading your own Clalit labs, prescriptions, and lab orders.",
+  "description": "CLI for reading Clalit labs, prescriptions, and lab orders for you and your linked family members.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -30,4 +30,4 @@ root files `README.md` (the export's data dictionary, for an assistant), `export
 Requests are paced 300 ms apart; a failed item is filed and the export continues (a result the portal has no PDF for is
 skipped, not filed: its detail says `hasDocument: false`); an ended session stops it with
 exit `3` and keeps what was collected (rerun into the same folder to continue). `--from`/`--to` filter labs only
-(default `01.01.1990` to today); prescriptions, lab orders, documents and records are always exported in full; `--no-documents` skips every PDF. Reads only, own record only.
+(default `01.01.1990` to today); prescriptions, lab orders, documents and records are always exported in full; `--no-documents` skips every PDF. Reads only; `--member <first name>` reads a linked family member's record.

@@ -2,15 +2,15 @@
 
 **Read Clalit records (lab results, prescriptions, lab orders) for yourself and your linked family members, and find, book and cancel appointments, from an AI assistant (MCP). The CLI covers the reads.**
 
-Private copy of [netanelavr/clalit-mcp](https://github.com/netanelavr/clalit-mcp), which is read-only and own-record only by design; family members and appointments are added here.
+Based on [netanelavr/clalit-mcp](https://github.com/netanelavr/clalit-mcp), which is read-only and own-record only by design; family members and appointments are added here.
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > Unofficial. Not affiliated with Clalit. Not a substitute for the official portal or clinical advice.
 
-The MCP server runs locally on your machine: you log in through your own browser, the session is stored only on your computer, and this project has no hosted backend and collects nothing. Note that whatever results your AI client (such as Claude) requests are passed to that client and are handled under its provider's privacy terms.
+The MCP server runs locally on your machine: you log in through your own browser, the session is stored only on your computer, and this project has no hosted backend and collects nothing. Note that whatever results your AI client (such as Claude) requests are passed to that client and are handled under its provider's privacy terms. If you run it on a server instead (`mcp --http`, see [docs/HOSTING.md](docs/HOSTING.md)), the session lives on that server, and whoever can reach its MCP port with the token, or open its sign-in page, reaches your records and your family's.
 
-![Ask Claude about your own Clalit records (read-only)](docs/assets/chat-demo.png)
+![Ask Claude about your Clalit records](docs/assets/chat-demo.png)
 
 ## Getting started with an AI assistant
 

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type RequestListener } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { SessionManager } from "./session.js";
 import { createSessionServer, startSession } from "./stdio.js";
 
 /**
@@ -9,14 +10,10 @@ import { createSessionServer, startSession } from "./stdio.js";
  * answer per request, since gateways call without an MCP session id; the Clalit
  * session and pending confirmations live in the process, not in the transport.
  */
-export async function startHttpServer(): Promise<void> {
-  const token = process.env.CLALIT_MCP_TOKEN ?? "";
+export function mcpHandler(token: string, session: SessionManager): RequestListener {
   if (token.length < 32) throw new Error("CLALIT_MCP_TOKEN must be set to a random value of at least 32 characters.");
   const expected = Buffer.from(`Bearer ${token}`);
-  const port = Number(process.env.CLALIT_MCP_PORT || 3000);
-  const session = await startSession();
-
-  createServer(async (req, res) => {
+  return async (req, res) => {
     const given = Buffer.from(req.headers.authorization ?? "");
     if (req.url !== "/mcp" || req.method !== "POST") return void res.writeHead(404).end();
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return void res.writeHead(401).end();
@@ -29,6 +26,12 @@ export async function startHttpServer(): Promise<void> {
     } catch {
       if (!res.headersSent) res.writeHead(500).end();
     }
-  }).listen(port, process.env.CLALIT_MCP_HOST || "0.0.0.0", () => console.error(`[clalit-mcp] MCP over HTTP on port ${port}`));
+  };
+}
+
+export async function startHttpServer(): Promise<void> {
+  const port = Number(process.env.CLALIT_MCP_PORT || 3000);
+  const handler = mcpHandler(process.env.CLALIT_MCP_TOKEN ?? "", await startSession());
+  createServer(handler).listen(port, process.env.CLALIT_MCP_HOST || "0.0.0.0", () => console.error(`[clalit-mcp] MCP over HTTP on port ${port}`));
   await new Promise(() => undefined);
 }

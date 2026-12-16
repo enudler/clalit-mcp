@@ -1,6 +1,6 @@
 ---
 name: clalit-mcp
-description: Reads the user's own Clalit Health Services records (lab results, prescriptions, lab orders). Use when the user mentions Clalit, כללית, their Israeli health-fund records, blood tests, lab results, or asks an agent to look at those records. Asks the user for their תעודת זהות, the portal CAPTCHA, and the SMS OTP code.
+description: Reads the user's Clalit Health Services records and those of linked family members (lab results, prescriptions, lab orders). Use when the user mentions Clalit, כללית, their Israeli health-fund records, blood tests, lab results, or asks an agent to look at those records. Asks the user for their תעודת זהות, the portal CAPTCHA, and the SMS OTP code.
 license: MIT
 compatibility: Shell and internet, on the user's own residential machine. Use the clalit-mcp CLI from a git checkout (not npm).
 metadata:

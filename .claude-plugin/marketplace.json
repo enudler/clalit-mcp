@@ -4,12 +4,12 @@
     "name": "Netanel Avraham",
     "url": "https://github.com/netanelavr"
   },
-  "description": "Read your own Clalit Health Services records.",
+  "description": "Read Clalit Health Services records for you and your linked family members.",
   "plugins": [
     {
       "name": "clalit-mcp",
       "source": "./",
-      "description": "Read the user's own Clalit records with the clalit-mcp CLI from a checkout.",
+      "description": "Read the user's Clalit records, and those of linked family members, with the clalit-mcp CLI from a checkout.",
       "version": "0.1.0",
       "strict": false,
       "skills": ["./skills/clalit-mcp"]

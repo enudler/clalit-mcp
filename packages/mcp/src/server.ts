@@ -295,7 +295,7 @@ async function callReaderTool(name: string, raw: Record<string, unknown>): Promi
  * opened only for a call that names the same member: a ref is a handle to one
  * person's record, and the portal would otherwise follow it for whoever is selected.
  */
-function sealRefs(value: unknown, member: string | undefined): unknown {
+export function sealRefs(value: unknown, member: string | undefined): unknown {
   if (Array.isArray(value)) return value.map((v) => sealRefs(v, member));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
@@ -303,7 +303,7 @@ function sealRefs(value: unknown, member: string | undefined): unknown {
   );
 }
 
-function unsealRef(sealed: string, member: string | undefined): string {
+export function unsealRef(sealed: string, member: string | undefined): string {
   const [listedFor, ref] = JSON.parse(openRef(sealed)) as [string, string];
   if (listedFor !== (member ?? "")) {
     throw new Error(`This ref was listed for ${listedFor || "the signed-in person"}. Call again with ${listedFor ? `member "${listedFor}"` : "no member"}.`);

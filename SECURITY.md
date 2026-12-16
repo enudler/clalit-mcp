@@ -4,7 +4,7 @@
 
 Do **not** open a public issue for vulnerabilities that could expose medical records, session cookies, or authentication weaknesses.
 
-Email the maintainer via GitHub: https://github.com/netanelavr — use a private advisory if available on this repository (`Security` → `Report a vulnerability`).
+Report privately through this repository: `Security` → `Report a vulnerability`.
 
 Include:
 
@@ -16,4 +16,5 @@ Include:
 
 - No CAPTCHA, Imperva, or SMS OTP bypass code will be accepted.
 - No commits of `*.har`, cookies, `session.json`, or personal lab PDFs.
-- Own-account reads only; family-member switching is out of scope and refused.
+- It acts only for the signed-in person and the family members Clalit Online already links to them.
+- The only writes are booking and cancelling an appointment, off unless `CLALIT_ALLOW_BOOKING=1`.

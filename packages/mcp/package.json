@@ -2,7 +2,7 @@
   "name": "@clalit/mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "Local stdio MCP server for reading your own Clalit labs, prescriptions, lab orders and documents; keeps the session alive and serves its own sign-in page.",
+  "description": "MCP server (stdio or HTTP) for Clalit records and appointments, for you and your linked family members; keeps the session alive and serves its own sign-in page.",
   "license": "MIT",
   "repository": {
     "type": "git",

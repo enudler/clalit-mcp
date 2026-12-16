@@ -4,6 +4,7 @@ coverage/
 *.tsbuildinfo
 
 # Session and auth material (never commit)
+.env
 session.json
 pending-login.json
 *.cookies

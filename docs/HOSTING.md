@@ -51,4 +51,4 @@ This repository publishes no container image. To run the stdio server in a conta
 
 ## Built-in HTTP mode
 
-`clalit-mcp mcp --http` serves the same tools at `POST /mcp` (port `CLALIT_MCP_PORT`, default 3000) and needs `Authorization: Bearer $CLALIT_MCP_TOKEN` (32+ characters). It is stateless, so a gateway can call it without an MCP session id. Keep the port on a private network; `Dockerfile` and `compose.yaml` are the homelab stack that does this, with the sign-in page on its own host name behind an access proxy.
+`clalit-mcp mcp --http` serves the same tools at `POST /mcp` (port `CLALIT_MCP_PORT`, default 3000) and needs `Authorization: Bearer $CLALIT_MCP_TOKEN` (32+ characters). It is stateless, so a gateway can call it without an MCP session id. Keep the port on a private network; `Dockerfile` and `compose.yaml` are an example stack that does this, with the sign-in page on its own host name behind an access proxy.

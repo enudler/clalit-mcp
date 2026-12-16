@@ -135,17 +135,8 @@ export class SessionManager {
     return url;
   }
 
-  /** Only the hosts the link names: a page another site rebinds to 127.0.0.1 gets nothing. */
-  #hostAllowed(req: IncomingMessage): boolean {
-    const host = (req.headers.host ?? "").toLowerCase();
-    // Behind a reverse proxy the page may listen on every interface, where a loopback name proves nothing.
-    if (this.#fixedUrl) return host === new URL(this.#fixedUrl).host.toLowerCase();
-    const name = host.replace(/:\d+$/, "");
-    return name === "localhost" || name === "127.0.0.1" || name === "[::1]";
-  }
-
   async #handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!this.#hostAllowed(req)) {
+    if (!hostAllowed(req.headers.host, this.#fixedUrl)) {
       page(res, 421, messagePage("Wrong address", "Open the sign-in link exactly as it was given."));
       return;
     }
@@ -190,6 +181,15 @@ export class SessionManager {
     const status = this.keeper.status();
     page(res, 200, status.state === "signed_in" ? statusPage(status, this.#csrf) : signInPage(status, this.#csrf));
   }
+}
+
+/** Only the hosts the link names: a page another site rebinds to 127.0.0.1 gets nothing. */
+export function hostAllowed(hostHeader: string | undefined, fixedUrl: string | undefined): boolean {
+  const host = (hostHeader ?? "").toLowerCase();
+  // Behind a reverse proxy the page may listen on every interface, where a loopback name proves nothing.
+  if (fixedUrl) return host === new URL(fixedUrl).host.toLowerCase();
+  const name = host.replace(/:\d+$/, "");
+  return name === "localhost" || name === "127.0.0.1" || name === "[::1]";
 }
 
 function page(res: ServerResponse, status: number, html: string): void {
