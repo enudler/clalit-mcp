@@ -1,3 +1,4 @@
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.js";
 import { SessionManager } from "./session.js";
@@ -5,13 +6,16 @@ import { setClientSource } from "./tools.js";
 
 const empty = { type: "object" as const, properties: {} };
 
-export async function startStdioServer(): Promise<void> {
+/** Starts the one kept-alive Clalit session every tool call goes through. */
+export async function startSession(): Promise<SessionManager> {
   const session = new SessionManager();
   await session.start();
-  // Every tool call goes through the one live client, so the keep-alive covers it.
   setClientSource(() => session.client());
+  return session;
+}
 
-  const server = createMcpServer({
+export function createSessionServer(session: SessionManager): Server {
+  return createMcpServer({
     instructions:
       "When a tool says the user must sign in, call clalit_login and give the user the link it returns; the user signs in on that page (ID, CAPTCHA, SMS code). Never ask for the ID or codes in the chat.",
     tools: [
@@ -49,7 +53,11 @@ export async function startStdioServer(): Promise<void> {
       return undefined;
     },
   });
+}
+
+export async function startStdioServer(): Promise<void> {
+  const session = await startSession();
   const transport = new StdioServerTransport();
   transport.onclose = () => session.stop();
-  await server.connect(transport);
+  await createSessionServer(session).connect(transport);
 }
