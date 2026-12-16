@@ -1,7 +1,8 @@
 node_modules
 .git
 private
-.env
+.env*
+*.bak-*
 *.log
 session.json
 pending-login.json
