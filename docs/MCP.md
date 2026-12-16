@@ -24,7 +24,7 @@
 
 The server starts a small page on `CLALIT_LOGIN_HOST:CLALIT_LOGIN_PORT` (default `127.0.0.1:8765`) the first time someone needs to sign in. The page:
 
-- asks how long the session should last (1 hour, 6 hours, 12 hours, 1 day, 2 days, 1 week; default 1 day);
+- asks how long the session should last (1 hour to 1 week, or as long as Clalit allows, which is the default);
 - then runs the same ID, CAPTCHA and SMS code steps as `login` in the CLI ([AUTH.md](AUTH.md));
 - shows the session's state afterwards, with "Sign in again" and "Sign out".
 
