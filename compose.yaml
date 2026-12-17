@@ -15,6 +15,7 @@ services:
       CLALIT_LOGIN_URL: https://${CLALIT_LOGIN_DOMAIN:?set the sign-in page's host name}/
       CLALIT_MCP_HOST: 0.0.0.0
       CLALIT_ALLOW_BOOKING: ${CLALIT_ALLOW_BOOKING:-0}
+      CLALIT_ALLOW_PHARMACY: ${CLALIT_ALLOW_PHARMACY:-0}
       CLALIT_SESSION_LENGTH: ${CLALIT_SESSION_LENGTH:-1d}
     volumes:
       - clalit-data:/data

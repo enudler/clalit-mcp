@@ -21,6 +21,7 @@ const ZIMUNET_HOME = "/Zimunet/";
 const FAMILY_SLOTS = "/Zimunet/AvailableVisit/Family/Family";
 const DIARY = "/Zimunet/Diary";
 const SEARCH_DIARIES = "/Zimunet/Diary/SearchDiaries";
+const PHARMACY = "/Zimunet/Pharmacy";
 const NO_VISIT = "00000000-0000-0000-0000-000000000000";
 
 /** The only paths that change anything. A link from the portal is followed as a write only when it matches. */
@@ -390,6 +391,21 @@ export class ClalitAppointments {
       const still = (await this.#visitsAfterWrite()).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
       if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
       return { done: true, ...(selected ? { member: selected } : {}), summary };
+    });
+  }
+
+  /**
+   * Where the appointments application sends the member to book a pharmacy visit:
+   * another application, with a hand-over for whoever this one opened for.
+   */
+  pharmacyHandover(member: string | undefined): Promise<string> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      const res = await this.transport.request(PORTAL_ORIGIN + PHARMACY, { headers: { referer: PORTAL_ORIGIN + ZIMUNET_HOME } });
+      await res.arrayBuffer();
+      const location = res.headers.get("location");
+      if (res.status !== 302 || !location) throw new ParseError("NO_PHARMACY_HANDOVER", "The appointments application did not hand over to pharmacy booking.");
+      return location;
     });
   }
 

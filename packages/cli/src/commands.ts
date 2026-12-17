@@ -136,7 +136,7 @@ export const COMMANDS: Record<string, Command> = {
     usage: "mcp",
     summary: "Run the stdio MCP server.",
     description:
-      "Exposes list_labs, get_lab_result, get_lab_document, list_prescriptions, get_prescription_issue_status, list_lab_orders, get_lab_order, list_documents, get_document, list_records, get_record_document, get_hospital_lab_result, list_family_members, list_appointments, list_specializations, search_doctors, find_appointment_slots, book_appointment and cancel_appointment (those two only with CLALIT_ALLOW_BOOKING=1), plus clalit_login, clalit_session_status and clalit_logout. While it runs it keeps the Clalit session alive and serves its own sign-in page (see docs/MCP.md).",
+      "Exposes list_labs, get_lab_result, get_lab_document, list_prescriptions, get_prescription_issue_status, list_lab_orders, get_lab_order, list_documents, get_document, list_records, get_record_document, get_hospital_lab_result, list_family_members, list_appointments, list_specializations, search_doctors, find_appointment_slots, book_appointment and cancel_appointment (those two only with CLALIT_ALLOW_BOOKING=1), the pharmacy visit tools (only with CLALIT_ALLOW_PHARMACY=1), plus clalit_login, clalit_session_status and clalit_logout. While it runs it keeps the Clalit session alive and serves its own sign-in page (see docs/MCP.md).",
     options: [],
   },
   help: {

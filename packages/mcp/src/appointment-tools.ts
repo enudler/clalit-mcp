@@ -40,6 +40,16 @@ const bookSchema = z.object({
 });
 const cancelSchema = z.object({ ...memberField, date, time, doctor: z.string().optional(), confirmation: z.string().optional() });
 
+const pharmacyFields = {
+  pharmacy: z.string().describe("The pharmacy's name, exactly as search_pharmacies lists it."),
+  city: z.string().optional().describe("Its city, when the name is used in more than one."),
+};
+const pharmacySearchSchema = z.object({ ...memberField, query: z.string(), page: z.number().int().min(1).optional() });
+const pharmacySlotsSchema = z.object({ ...memberField, ...pharmacyFields, date: date.optional() });
+const pharmacyBookSchema = z.object({ ...memberField, ...pharmacyFields, date, time, confirmation: z.string().optional() });
+const pharmacyCancelSchema = z.object({ ...memberField, date, time, confirmation: z.string().optional() });
+const pharmacyOf = (args: { pharmacy: string; city?: string | undefined }) => ({ pharmacy: args.pharmacy, ...(args.city ? { city: args.city } : {}) });
+
 function slotTarget(args: z.infer<typeof slotsSchema>): SlotTarget {
   if (args.kind === "family") return { kind: "family" };
   if (!args.specialization || !args.doctor) throw new Error("A specialist needs specialization and doctor, as search_doctors lists them.");
@@ -64,11 +74,12 @@ const pending = new Map<string, { request: string; summary: string; expires: num
  * own approval of these tools (they are marked destructive).
  */
 async function twoStep(
+  tool: string,
   args: { confirmation?: string | undefined },
   run: (execute: boolean, shown?: string) => Promise<ChangeResult>,
 ): Promise<unknown> {
   const { confirmation, ...rest } = args;
-  const request = JSON.stringify(rest);
+  const request = JSON.stringify([tool, rest]);
   if (!confirmation) {
     const preview = await run(false);
     const code = randomBytes(8).toString("hex");
@@ -79,7 +90,7 @@ async function twoStep(
       data: preview,
       confirmation: code,
       guidance:
-        "Nothing was changed. Show the user this summary (who, doctor, date, time, clinic) and ask. Only after the user agrees, call again with the same arguments plus this confirmation.",
+        "Nothing was changed. Show the user this summary (who, doctor or pharmacy, date, time, clinic) and ask. Only after the user agrees, call again with the same arguments plus this confirmation.",
     };
   }
   const entry = pending.get(confirmation);
@@ -99,12 +110,20 @@ const targetProperties = {
 };
 const confirmationProperty = { type: "string", description: "The one-time code from the preview call, once the user has agreed." };
 
-const WRITE_TOOLS = new Set(["book_appointment", "cancel_appointment"]);
+const pharmacyProperties = {
+  pharmacy: { type: "string", description: pharmacyFields.pharmacy.description },
+  city: { type: "string", description: pharmacyFields.city.description },
+};
+
+const WRITE_TOOLS = new Set(["book_appointment", "cancel_appointment", "book_pharmacy_visit", "cancel_pharmacy_visit"]);
 /** Booking and cancelling are off unless the host turns them on. */
 export const writesAllowed = (): boolean => process.env.CLALIT_ALLOW_BOOKING === "1";
+/** Pharmacy visits sign the member in at a booking service outside Clalit's own hosts, so they are off unless the host turns them on. */
+export const pharmacyAllowed = (): boolean => process.env.CLALIT_ALLOW_PHARMACY === "1";
+const isPharmacy = (name: string): boolean => name.includes("pharmac");
 
 export function appointmentTools(): Tool[] {
-  return ALL_TOOLS.filter((t) => writesAllowed() || !WRITE_TOOLS.has(t.name)).map((t) => ({
+  return ALL_TOOLS.filter((t) => (writesAllowed() || !WRITE_TOOLS.has(t.name)) && (pharmacyAllowed() || !isPharmacy(t.name))).map((t) => ({
     ...t,
     annotations: WRITE_TOOLS.has(t.name) ? { readOnlyHint: false, destructiveHint: true } : { readOnlyHint: true },
   }));
@@ -182,12 +201,57 @@ const ALL_TOOLS: Tool[] = [
       required: ["date", "time"],
     },
   },
+  {
+    name: "search_pharmacies",
+    description: "Clalit pharmacies that take booked visits, by part of a name or a city (in Hebrew): name, address, city.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string", description: "Part of the pharmacy's name, or a city, in Hebrew." }, page: { type: "number", description: "Results page, from 1 (100 a page)." } },
+      required: ["query"],
+    },
+  },
+  {
+    name: "find_pharmacy_slots",
+    description: "Free times for a visit at one pharmacy from search_pharmacies. Without a date, the first day with free times; with one, that day. Also lists the days with free times.",
+    inputSchema: { type: "object", properties: { ...pharmacyProperties, date: { type: "string", description: "dd.MM.yyyy" } }, required: ["pharmacy"] },
+  },
+  {
+    name: "list_pharmacy_visits",
+    description: "Upcoming booked pharmacy visits of the member: date, time, pharmacy. list_appointments does not show them.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "book_pharmacy_visit",
+    description:
+      "Book one free time from find_pharmacy_slots. Two calls: without confirmation it books nothing and returns a summary and a confirmation code; show the summary to the user, and only after they agree call again with the same arguments plus the code.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...pharmacyProperties,
+        date: { type: "string", description: "dd.MM.yyyy" },
+        time: { type: "string", description: "HH:mm, exactly as the slot lists it." },
+        confirmation: confirmationProperty,
+      },
+      required: ["pharmacy", "date", "time"],
+    },
+  },
+  {
+    name: "cancel_pharmacy_visit",
+    description:
+      "Cancel one upcoming pharmacy visit from list_pharmacy_visits, named by its date and time. Two calls, as book_pharmacy_visit: preview first, then the same arguments plus the confirmation code after the user agrees.",
+    inputSchema: {
+      type: "object",
+      properties: { date: { type: "string", description: "dd.MM.yyyy" }, time: { type: "string", description: "HH:mm" }, confirmation: confirmationProperty },
+      required: ["date", "time"],
+    },
+  },
 ];
 
 /** Returns the result, or undefined when the name is not one of these tools. */
 export async function callAppointmentTool(name: string, raw: Record<string, unknown>): Promise<unknown | undefined> {
   if (!ALL_TOOLS.some((t) => t.name === name)) return undefined;
   if (WRITE_TOOLS.has(name) && !writesAllowed()) throw new Error("Booking and cancelling are turned off on this server (CLALIT_ALLOW_BOOKING=1 turns them on).");
+  if (isPharmacy(name) && !pharmacyAllowed()) throw new Error("Pharmacy visits are turned off on this server (CLALIT_ALLOW_PHARMACY=1 turns them on).");
   const client = await getClient();
   const appointments = client.appointments;
   const member = z.object(memberField).parse(raw).member;
@@ -214,12 +278,30 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
         ...(args.kind === "family" && args.doctor ? { doctor: args.doctor } : {}),
         ...(args.visitType ? { visitType: args.visitType } : {}),
       };
-      return twoStep(args, (execute, shown) => appointments.book(member, slotTarget(args), request, execute, shown));
+      return twoStep(name, args, (execute, shown) => appointments.book(member, slotTarget(args), request, execute, shown));
     }
     case "cancel_appointment": {
       const args = cancelSchema.parse(raw);
       const selector = { date: args.date, time: args.time, ...(args.doctor ? { doctor: args.doctor } : {}) };
-      return twoStep(args, (execute, shown) => appointments.cancel(member, selector, execute, shown));
+      return twoStep(name, args, (execute, shown) => appointments.cancel(member, selector, execute, shown));
+    }
+    case "search_pharmacies": {
+      const args = pharmacySearchSchema.parse(raw);
+      return { data: await client.pharmacy.search(member, args.query, args.page) };
+    }
+    case "find_pharmacy_slots": {
+      const args = pharmacySlotsSchema.parse(raw);
+      return { data: await client.pharmacy.slots(member, pharmacyOf(args), args.date) };
+    }
+    case "list_pharmacy_visits":
+      return { data: await client.pharmacy.list(member) };
+    case "book_pharmacy_visit": {
+      const args = pharmacyBookSchema.parse(raw);
+      return twoStep(name, args, (execute, shown) => client.pharmacy.book(member, pharmacyOf(args), { date: args.date, time: args.time }, execute, shown));
+    }
+    case "cancel_pharmacy_visit": {
+      const args = pharmacyCancelSchema.parse(raw);
+      return twoStep(name, args, (execute, shown) => client.pharmacy.cancel(member, { date: args.date, time: args.time }, execute, shown));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);

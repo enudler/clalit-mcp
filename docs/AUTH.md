@@ -40,7 +40,7 @@ Nothing is typed into the site for you, and nothing is solved or bypassed: the b
 
 ## Debugging a reader
 
-`CLALIT_DEBUG_DIR=/some/private/dir` makes the transport write every response body it receives there (`001_GET_200_Services_Labs_LabsTestList.aspx.html`, …; mode 0600; never headers or cookies), so a parser can be checked against what the portal actually answered. The files hold the member's record: keep the directory private and delete it afterwards.
+`CLALIT_DEBUG_DIR=/some/private/dir` makes the transport write every response body it receives there (`001_GET_200_Services_Labs_LabsTestList.aspx.html`, …; mode 0600; never headers or cookies, and nothing that signs in elsewhere: the portal's hand-over pages, answers from the pharmacy booking hosts, a redirect that leaves the portal), so a parser can be checked against what the portal actually answered. The files hold the member's record: keep the directory private and delete it afterwards.
 
 ## What we store
 
