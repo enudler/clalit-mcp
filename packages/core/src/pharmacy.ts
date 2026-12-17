@@ -9,7 +9,7 @@
  */
 import { AppointmentError, type ChangeResult, type ClalitAppointments } from "./appointments.js";
 import { MYVISIT_API_ORIGIN, MYVISIT_ORIGIN } from "./constants.js";
-import { ClalitError, ParseError, ReauthenticationRequired } from "./errors.js";
+import { ClalitError, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import type { FamilyScope } from "./family.js";
 import type { ClalitTransport } from "./transport.js";
 import { readText } from "./transport.js";
@@ -69,6 +69,7 @@ interface LocationRow {
 
 interface VisitRow {
   VisitId: number;
+  OrganizationId?: number;
   ReferenceDate?: string;
   LocationName?: string;
   /** False in the visits list whatever the visit; the single-visit call tells. */
@@ -163,7 +164,8 @@ export class ClalitPharmacy {
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The slot changed since the preview. It would now be: ${summary}. Preview again.`);
 
       const booked = await sent(api<{ VisitId?: number } | null>("/AppointmentSet", { ServiceId: found.serviceId, appointmentDate: found.calendarDate, appointmentTime: slot.minutes, position: POSITION }));
-      if (!(await this.#visitsAfterWrite(api)).some((row) => row.VisitId === booked?.VisitId)) {
+      const isBooked = (row: VisitRow): boolean => (booked?.VisitId ? row.VisitId === booked.VisitId : toVisit(row).date === date && toVisit(row).time === slot.time);
+      if (!(await this.#visitsAfterWrite(api)).some(isBooked)) {
         throw new AppointmentError(
           `The pharmacy booking application accepted the request, but no visit on ${date} at ${slot.time} is in the visits list. Do not book again before checking list_pharmacy_visits or the Clalit site.`,
         );
@@ -199,8 +201,10 @@ export class ClalitPharmacy {
     return sent(this.#visits(api), true);
   }
 
+  /** The account's upcoming visits at Clalit's pharmacies: the service can hold visits of other organizations too. */
   async #visits(api: Api): Promise<VisitRow[]> {
-    return (await api<VisitRow[] | null>("/VisitGetFuture")) ?? [];
+    const { organizationId } = await this.#settings();
+    return ((await api<VisitRow[] | null>("/VisitGetFuture")) ?? []).filter((row) => String(row.OrganizationId) === organizationId);
   }
 
   async #locations(api: Api, query: string, page = 1): Promise<LocationRow[]> {
@@ -224,7 +228,7 @@ export class ClalitPharmacy {
     const matches = found.filter((row) => same(row.LocationName, selector.pharmacy) && (!selector.city || same(row.City, selector.city)));
     if (matches.length !== 1) {
       throw new AppointmentError(
-        `${matches.length || "No"} pharmacy(ies) named "${clean(selector.pharmacy)}"${selector.city ? ` in "${clean(selector.city)}"` : ""}. Found: ${found.slice(0, 20).map((row) => `${clean(row.LocationName)} (${clean(row.City)})`).join("; ") || "none"}.`,
+        `${matches.length || "No"} pharmacy(ies) named "${clean(selector.pharmacy)}"${selector.city ? ` in "${clean(selector.city)}"` : ""}. Found: ${found.slice(0, 20).map((row) => `${clean(row.LocationName)} (${clean(row.Address1)}, ${clean(row.City)})`).join("; ") || "none"}.`,
       );
     }
     const location = matches[0]!;
@@ -256,12 +260,18 @@ export class ClalitPharmacy {
       throw new ParseError("UNEXPECTED_HANDOVER", "The portal's pharmacy hand-over is not the one this client follows.");
     }
     const jwt = await this.#call<string>("", "/DelegateLogin", { organizationGuid, token, s, useCookie: false });
-    if (typeof jwt !== "string" || !/^[\w.-]+$/.test(jwt)) throw new ParseError("NO_PHARMACY_TOKEN", "The pharmacy booking application did not accept the hand-over.");
+    if (typeof jwt !== "string" || !/^[\w.-]+$/.test(jwt)) {
+      this.#app = undefined;
+      throw new ParseError("NO_PHARMACY_TOKEN", "The pharmacy booking application did not accept the hand-over.");
+    }
     return async <T>(path: string, query: Record<string, string | number | boolean> = {}) => {
       const answer = await this.#call<{ Success?: boolean; Results?: T; ErrorMessage?: string | null; Messages?: string[] | null }>(jwt, path, query);
-      if (!answer || answer.Success !== true) {
+      if (typeof answer?.Success !== "boolean") throw new ParseError("NO_ANSWER", "The pharmacy booking application did not answer in its usual shape.");
+      if (!answer.Success) {
         this.#app = undefined;
-        throw new AppointmentError(clean([answer?.ErrorMessage, ...(answer?.Messages ?? [])].filter(Boolean).join(" ")) || "The pharmacy booking application refused the request.");
+        // Another party's words: quoted and cut short, so they do not read as this server's own.
+        const said = clean([answer.ErrorMessage, ...(answer.Messages ?? [])].filter(Boolean).join(" ")).slice(0, 200);
+        throw new AppointmentError(`The pharmacy booking application refused the request${said ? `. It said: "${said}"` : "."}`);
       }
       return answer.Results as T;
     };
@@ -284,6 +294,11 @@ export class ClalitPharmacy {
       throw new AppointmentError("The pharmacy booking application asks for a CAPTCHA, which this client does not answer. Use the Clalit site for this one.");
     }
     const raw = await readText(res);
+    // Not a refusal: after a booking request, an error like this leaves the outcome unknown.
+    if (!res.ok) {
+      this.#app = undefined;
+      throw new UpstreamError("UPSTREAM_ERROR", res.status);
+    }
     try {
       return JSON.parse(raw) as T;
     } catch {

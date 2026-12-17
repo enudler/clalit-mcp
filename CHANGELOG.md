@@ -2,6 +2,7 @@
 
 ## 2026-12-17
 
+- **Cookies**: a host can no longer set a cookie for another host (only for itself or a parent domain, as a browser allows).
 - **Debug folder** (`CLALIT_DEBUG_DIR`): no longer gets the page that signs the member into the appointments application, nor anything else that signs in elsewhere.
 - **Pharmacy visits** (MCP), off unless `CLALIT_ALLOW_PHARMACY=1`: `search_pharmacies`, `find_pharmacy_slots` and `list_pharmacy_visits`, and, with `CLALIT_ALLOW_BOOKING=1` too, `book_pharmacy_visit` and `cancel_pharmacy_visit` (preview, then confirmation code). A visit is a booked time at a Clalit pharmacy, not a medicine order. The appointments application hands over to a separate booking service, so these calls also go to `clalitmyvisit.clalit.co.il` and `central.qnomy.com`; the transport sends those hosts no cookies and keeps none of theirs. Checked against the live service, a booking and its cancellation included.
 

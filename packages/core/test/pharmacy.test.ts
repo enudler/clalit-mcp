@@ -11,7 +11,7 @@ import { ClalitTransport } from "../src/transport.js";
 const HANDOVER = `${MYVISIT_ORIGIN}/ClalitMyVisit/#!/home/provider/94?organizationGuid=g&token=t&s=k`;
 const BUNDLE = `globalParams={ClalitOrganizationId:94,ApplicationName:'app',ApplicationAPIKey:'key',baseUrl:'${MYVISIT_API_ORIGIN}/CentralAPI'};`;
 
-function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean } = {}) {
+function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean; serverError?: boolean; noVisitId?: boolean } = {}) {
   let visit = options.visit ?? false;
   const requests: string[] = [];
   const ok = (Results: unknown) => new Response(JSON.stringify({ Success: true, Results }), { headers: { "content-type": "application/json" } });
@@ -32,13 +32,18 @@ function booking(options: { handover?: string; visit?: boolean; bookTakes?: bool
       if (path === "/LocationGetServices") return ok([{ serviceId: 7 }]);
       if (path === "/SearchAvailableDates") return ok([{ calendarDate: "2026-12-21T00:00:00", calendarId: 5 }]);
       if (path === "/SearchAvailableSlots") return ok(visit ? [{ Time: 1030 }] : [{ Time: 485 }, { Time: 1030 }]);
-      if (path === "/VisitGetFuture") return ok(visit ? [{ VisitId: 9, ReferenceDate: "2026-12-21T08:05:00", LocationName: "מרפאת מערב", CancellationAllowed: false }] : []);
+      if (path === "/VisitGetFuture") {
+        const elsewhere = { VisitId: 1, OrganizationId: 7, ReferenceDate: "2026-12-25T10:00:00", LocationName: "Somewhere else" };
+        return ok([elsewhere, ...(visit ? [{ VisitId: 9, OrganizationId: 94, ReferenceDate: "2026-12-21T08:05:00", LocationName: "מרפאת מערב", CancellationAllowed: false }] : [])]);
+      }
       if (path === "/VisitGet") return ok({ VisitId: 9, CancellationAllowed: options.cancellable !== false });
       if (/^\/Appointment/.test(path) && !url.searchParams.get("position")) return new Response("", { status: 404 });
       if (path === "/AppointmentSet") {
         if (options.captcha) return new Response("{}", { status: 429 });
         if (options.bookTakes !== false) visit = true;
         if (options.answerLost) throw new Error("socket hang up");
+        if (options.serverError) return new Response(`{"Message":"An error has occurred."}`, { status: 500 });
+        if (options.noVisitId) return ok(null);
         return ok({ VisitId: 9 });
       }
       if (path === "/AppointmentCancel") {
@@ -72,6 +77,21 @@ test("the booking hosts are reached only by a pharmacy request; their cookies ar
   await transport.request(`${PORTAL_ORIGIN}/b`);
   expect(sent[MYVISIT_ORIGIN]).toBeNull();
   expect(sent[PORTAL_ORIGIN]).toBe("portal=1");
+});
+
+test("a host cannot set a cookie for another host", async () => {
+  const sent: Array<string | null> = [];
+  const transport = new ClalitTransport({
+    minGapMs: 0,
+    fetch: async (_input, init) => {
+      sent.push(new Headers(init?.headers).get("cookie"));
+      return new Response("{}", { headers: { "set-cookie": "planted=1; Domain=e-services.clalit.co.il; Path=/" } });
+    },
+  });
+  await transport.request("https://accessibility.clalit.co.il/a");
+  await transport.request(`${PORTAL_ORIGIN}/b`);
+  await transport.request(`${PORTAL_ORIGIN}/c`);
+  expect(sent).toEqual([null, null, "planted=1"]);
 });
 
 test("the debug folder gets no sign-in material: no hand-over page, nothing from the booking hosts, no redirect that leaves the portal", async () => {
@@ -143,6 +163,14 @@ describe("pharmacy visits", () => {
     const b = booking({ answerLost: true });
     await expect(b.pharmacy.book(undefined, where, when, true)).rejects.toThrow(/may have gone through/);
     await expect(b.pharmacy.book(undefined, where, when, false)).rejects.toThrow(/already a pharmacy visit/);
+    await expect(booking({ serverError: true }).pharmacy.book(undefined, where, when, true)).rejects.toThrow(/may have gone through/);
+  });
+
+  test("a booking answered without a visit id is found by its date and time; another organization's visit is not a pharmacy visit", async () => {
+    const b = booking({ noVisitId: true });
+    expect(await b.pharmacy.book(undefined, where, when, true)).toMatchObject({ done: true });
+    expect(await b.pharmacy.list()).toEqual([{ date: "21.12.2026", time: "08:05", pharmacy: "מרפאת מערב" }]);
+    await expect(b.pharmacy.cancel(undefined, { date: "25.12.2026", time: "10:00" }, false)).rejects.toThrow(/No upcoming pharmacy visit/);
   });
 
   test("refuses a second visit at the same time; cancels only after a preview that still reads the same", async () => {

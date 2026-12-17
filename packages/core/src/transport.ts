@@ -194,7 +194,7 @@ export class ClalitTransport {
       for (const c of cookies) {
         if (!c?.name || c.value === undefined || c.value === null) continue;
         const domain = (c.domain || "e-services.clalit.co.il").trim();
-        if (!domain || COOKIELESS_ORIGINS.has(`https://${domain.replace(/^\./, "")}`)) continue;
+        if (!domain) continue;
         const path = c.path || "/";
         const parts = [`${c.name}=${c.value}`, `Path=${path}`, `Domain=${domain.startsWith(".") ? domain : domain}`];
         if (c.httpOnly) parts.push("HttpOnly");
@@ -373,7 +373,10 @@ export class ClalitTransport {
     const domainMatch = /(?:^|;\s*)domain\s*=\s*([^;]+)/i.exec(raw);
     if (!domainMatch?.[1]) return;
     const domain = domainMatch[1].trim();
-    if (!domain) return;
+    // As a browser does: a host sets cookies for itself or a parent domain, never for another host.
+    const host = new URL(url).hostname;
+    const bare = domain.replace(/^\./, "");
+    if (!bare || (host !== bare && !host.endsWith(`.${bare}`))) return;
     try {
       await this.#jar.setCookie(raw, urlForCookieDomain(domain, "/"), { loose: true });
     } catch {
