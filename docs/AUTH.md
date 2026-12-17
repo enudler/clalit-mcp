@@ -55,7 +55,7 @@ Files:
 | File | Contents | Mode |
 | --- | --- | --- |
 | `session.json` | Serialized cookie jar + `authenticatedAt` (+ `userAgent` after `login --browser`) | `0600` |
-| `b2c.json` | "Always on" (CLALIT_B2C): device BIO credential — Israeli ID (`username`), `deviceId`, client-generated `bioSecret`, last `refreshToken` | `0600` |
+| `b2c.json` | "Always on" (CLALIT_B2C): device credential — Israeli ID (`username`), `glassboxId`, `deviceId`, `deviceInfo`, `bioType`, `registerId` (B2C-issued), rolling `accessToken` | `0600` |
 | `browser-profile/` | The browser profile `login --browser` opens (the browser's own cookie store, encrypted by the browser as usual) | `0700` |
 | `login-record-*.json` | `login --browser --record`: the sign-in's request **shapes** — paths, query keys, field names, value classes and lengths, cookie **names** (never a value) | `0600` |
 | `captcha-rejected-*.json` | Redacted CAPTCHA_REJECTED dump (HTML field shape + POST **keys** only; no ID/captcha/viewstate values) | `0600` |
@@ -99,15 +99,24 @@ Bearer token. B2C issues a **refresh token** (`offline_access`) and registers a 
 (a client-generated secret + device id, both plain strings), so after one SMS sign-in a server refreshes
 **headlessly for weeks, no CAPTCHA, no OTP** — the "always on" the WebForms path can't give.
 
-Flow (`packages/core/src/b2c.ts`): `login(id, password)` → `sendOtp` (SMS) → `verifyOtp(otp)` → `registerBio`
-(generates + stores the device secret) once; then `refresh(credential)` headlessly. The BIO refresh body
-(confirmed live): `grant_type=password`, `client_id`, `scope=openid <client_id> offline_access`, `username`
-(ID), `password` (the BIO secret), `deviceId`. A revoked/expired device fails the policy's REST credential
-check → `REAUTHENTICATION_REQUIRED` (sign in again).
+Request shapes are rebuilt faithfully from the decompiled app's own token-request builders
+(`packages/core/src/b2c.ts`). Every request sends `client_id == scope == <guid>` (the app's bare `B2C_SCOPE`,
+not an `openid …` scope) and a `clalit_glassbox_id` (a per-install uuid) — omitting these made B2C's REST
+credential step null-ref, which was the first live-login blocker (now fixed and confirmed live).
+
+Flow: `login(id, password)` (sends `clalit_user_id` + `username` = ID, `password`; **burns no SMS**) →
+`sendOtp` (SMS; dummy `username/password = "1"`) → `verifyOtp(code)` → `registerBio` (real ID + password +
+generated `deviceId`/`deviceInfo`/`bioType`; B2C returns a `clalit_register_id`) once; then `refresh(credential)`
+headlessly. There is **no client secret and no refresh token**: the BIO refresh replays the device credential —
+dummy `username/password = "postVerifyBio"` plus `clalit_register_id`, `clalit_device_id`, `clalit_bio_type`,
+`clalit_device_info`, and the rolling `access_token`. A revoked/expired device fails the REST credential check
+→ `REAUTHENTICATION_REQUIRED`. A few on-device scalars (`clalit_message_type`, `clalit_os_type`,
+`clalit_bio_type`, `clalit_device_info`) aren't in the disassembly; they're env-tunable
+(`CLALIT_B2C_OS_TYPE`/`_MESSAGE_TYPE`/`_BIO_TYPE`/`_DEVICE_INFO`), pinned by one live sign-in.
 
 Hosts are public constants (`B2C_ORIGIN`, `APIM_ORIGIN` in `constants.ts`), reached only by a request that sets
-the per-request `b2c` flag — cookieless, mirroring the pharmacy booking hosts. No credential, ID, `client_id`
-secret or token is in the repo; all live only in `b2c.json` (0600) at runtime.
+the per-request `b2c` flag — cookieless, mirroring the pharmacy booking hosts. No credential, ID or token is in
+the repo; all live only in `b2c.json` (0600) at runtime.
 
 When `CLALIT_B2C=1` and a `b2c.json` exists, the session keeper refreshes the B2C token on every keep-alive
 round, independent of the WebForms session (its failures never touch WebForms). The readers still run on

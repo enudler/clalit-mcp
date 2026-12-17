@@ -25,8 +25,12 @@ export const B2C_POLICIES = {
   bioRegister: "B2C_1A_Clalit_ROPC_BIO_Register_PlainText",
   bioRegisterOtp: "B2C_1A_Clalit_ROPC_BIO_Register_OTP_PlainText",
 } as const;
-/** B2C requires the self-scope plus offline_access to issue a refresh token. */
-export const b2cScope = (): string => `openid ${B2C_CLIENT_ID} offline_access`;
+/**
+ * The app sends `client_id` and `scope` both as the bare resource guid (its own `B2C_SCOPE`), confirmed
+ * from the decompiled request builders. The BIO flow re-authenticates with the device credential each
+ * time (grant_type=password + device fields), so no refresh-token / offline_access scope is needed.
+ */
+export const b2cScope = (): string => B2C_CLIENT_ID;
 export const b2cTokenUrl = (policy: string): string =>
   `${B2C_ORIGIN}/${B2C_TENANT}/${policy}/oauth2/v2.0/token`;
 

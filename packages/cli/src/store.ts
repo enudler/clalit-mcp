@@ -60,7 +60,7 @@ export async function saveB2C(cred: B2CCredential): Promise<void> {
 export async function loadB2C(): Promise<B2CCredential | undefined> {
   try {
     const parsed = JSON.parse(await readFile(b2cPath(), "utf8")) as B2CCredential;
-    if (parsed?.version !== 1 || !parsed.deviceId || !parsed.bioSecret) return undefined;
+    if (parsed?.version !== 1 || !parsed.deviceId || !parsed.glassboxId || !parsed.username) return undefined;
     return parsed;
   } catch {
     return undefined;
