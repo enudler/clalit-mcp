@@ -1,8 +1,8 @@
 # Clalit Health
 
-**Read Clalit records (lab results, prescriptions, lab orders) for yourself and your linked family members, and find, book and cancel appointments, from an AI assistant (MCP). The CLI covers the reads.**
+**Read Clalit records (lab results, prescriptions, lab orders) for yourself and your linked family members, and find, book and cancel appointments and pharmacy visits, from an AI assistant (MCP). The CLI covers the reads.**
 
-Based on [netanelavr/clalit-mcp](https://github.com/netanelavr/clalit-mcp), which is read-only and own-record only by design; family members and appointments are added here.
+Based on [netanelavr/clalit-mcp](https://github.com/netanelavr/clalit-mcp), which is read-only and own-record only by design; family members, appointments and pharmacy visits are added here.
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -31,7 +31,7 @@ npx skills add enudler/clalit-mcp
 ## Terms of use
 
 - **Your account only.** It acts for the person who signed in and the family members Clalit Online already lets that person act for (children). Never use it against anyone else's record.
-- **The only writes are booking and cancelling an appointment.** Each takes two calls: a preview, then a one-time confirmation code. No payments, profile writes, or prescription requests.
+- **The only writes are booking and cancelling an appointment or a pharmacy visit.** Each takes two calls: a preview, then a one-time confirmation code. No payments, profile writes, or prescription requests.
 - **No CAPTCHA / bot / Imperva bypass.** You solve CAPTCHA and enter the SMS OTP yourself.
 - **Residential machine.** Datacenter and many cloud IPs get Imperva Error 16; log in on your own Mac / home network.
 - **Session file is secret.** Stored mode `0600` under `~/.config/clalit-mcp/`. Never commit or paste it.
@@ -139,7 +139,22 @@ A session made with `login` is picked up. Without one, the tools answer with a l
 | `list_appointments` | Upcoming appointments, from the appointments application |
 | `list_specializations`, `search_doctors`, `find_appointment_slots` | Specialist professions, doctors by profession and city, and free slots (a specialist's, or the member's family or pediatric clinic) |
 | `book_appointment`, `cancel_appointment` | **Writes.** Off unless the server runs with `CLALIT_ALLOW_BOOKING=1`. A first call previews and returns a confirmation code; a second call with the code does it. The code passes through the model, so also set these two tools to need approval in your MCP client (they are marked destructive). **Booking a specialist is not yet verified against the live portal**; check the preview and then `list_appointments` |
+| `search_pharmacies`, `find_pharmacy_slots`, `list_pharmacy_visits` | Off unless the server runs with `CLALIT_ALLOW_PHARMACY=1`. Pharmacies that take booked visits (by name or city), a pharmacy's free times, and the member's upcoming pharmacy visits. See [Pharmacy visits](#pharmacy-visits) |
+| `book_pharmacy_visit`, `cancel_pharmacy_visit` | **Writes.** Need `CLALIT_ALLOW_PHARMACY=1` and `CLALIT_ALLOW_BOOKING=1`, with the same preview-then-code rule. Set these two to need approval in your MCP client as well |
 | `clalit_login`, `clalit_session_status`, `clalit_logout` | The sign-in link, whether a session is live and until when, and sign-out |
+
+### Pharmacy visits
+
+A pharmacy visit is a booked time at a Clalit pharmacy, so you skip the queue. It is not a medicine order.
+
+1. `search_pharmacies` with a city or part of a name, in Hebrew.
+2. `find_pharmacy_slots` for one pharmacy: the days with free times, and the times of one day.
+3. `book_pharmacy_visit`: the first call books nothing and returns a summary and a code; the second, with the code, books it.
+4. `list_pharmacy_visits` shows it (`list_appointments` does not), and `cancel_pharmacy_visit` cancels it the same two-call way.
+
+Clalit runs this on a separate booking service (Q-nomy MyVisit), so these five tools also talk to `clalitmyvisit.clalit.co.il` and `central.qnomy.com`, which is not a Clalit host. That is why they are off until you set `CLALIT_ALLOW_PHARMACY=1`; no other tool can reach those hosts.
+
+The portal issues a hand-over for the selected family member, and the client trades it for a token at the booking service. The client uses the token for that one call and then forgets it: it is never saved, never logged and never written to the debug folder. The service itself keeps the token valid until it expires. Those hosts get none of the portal's cookies. If the service asks for a CAPTCHA, the tool stops and says so.
 
 ## Mapping the portal: `tools/sitemap.mts`
 

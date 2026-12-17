@@ -13,6 +13,7 @@ Evidence from **redacted HAR notes** (path and field **names** only; raw HARs ar
 
 - `e-services.clalit.co.il` (primary)
 - `accessibility.clalit.co.il` (allowlisted; not required for MVP reads)
+- `clalitmyvisit.clalit.co.il` and `central.qnomy.com` (reachable by the pharmacy module's requests only; no cookies sent or kept)
 
 ## Family members
 
@@ -37,6 +38,29 @@ A separate application on the portal origin. Observed live, Dec 2026.
 - Calls are the application's own ajax: `X-Requested-With: XMLHttpRequest`, a `_=<ms>` cache-buster, and a JSON answer `{ errorType, data, message }` with `errorType` 0 success, 1 information, 2 authorization, 3 application error.
 - Visit and slot ids are minted per listing: listing another day makes the earlier day's slot ids answer "temporary fault". A booking therefore lists the day and follows the slot's link in the same run.
 - Observed live, Dec 2026: `CreateFamily` answers `{ errorType: 0, data: { isRedirect: true, redirectUrl: "/Zimunet/Visit/Created" } }` and the visit is listed at once without opening that page; `Cancel` answers `{ errorType: 0, data: { isRedirect: false, redirectTo: "/Zimunet/Visits/Index/<id>" } }` and the visit is gone from the list at once. A specialist's `Create` is not yet observed. The visits list names the doctor differently from the slots list (title and surname first), and a phone visit has no clinic.
+
+## Pharmacy visits (MyVisit)
+
+Observed live, Dec 2026. The appointments landing page's `#PharmacyVisitButton` is a plain link to `/Zimunet/Pharmacy`, which answers 302 to `https://clalitmyvisit.clalit.co.il/ClalitMyVisit/#!/home/provider/<organization>?organizationGuid&token&s`: Q-nomy's MyVisit, an AngularJS application run for Clalit. Its API is `https://central.qnomy.com/CentralAPI`; every call is a GET with `Application-Name` and `Application-API-Key` (both in the application's `bundles/plugins` script, with `ClalitOrganizationId`) and, after sign-in, `Authorization: JWT <token>`. Answers are `{ Success, Results, ErrorMessage, ErrorNumber, Messages }`.
+
+| Step | Path / notes |
+| --- | --- |
+| Sign-in | `/DelegateLogin?organizationGuid&token&s&useCookie=false` → the token, as a bare JSON string |
+| Pharmacies | `/LocationSearch?organizationId&serviceTypeId=0&isFavorite=false&searchPhrase&currentPage&resultsInPage=100&orderBy=Distance&src=clalit` → `LocationId`, `LocationName`, `Address1`, `City` (524 without a phrase; the phrase matches a name or a city) |
+| A pharmacy's service | `/LocationGetServices?locationId&serviceTypeId=0` → one `serviceId` ("בית מרקחת"), `HasCalendarService` |
+| Days | `/SearchAvailableDates?serviceId&startDate=yyyy-MM-dd&maxResults=31` → `calendarDate` (`yyyy-MM-ddT00:00:00`), `calendarId` |
+| Times | `/SearchAvailableSlots?ServiceId&CalendarId&dayPart=0` → `Time`, minutes after midnight |
+| Upcoming visits | `/VisitGetFuture` → `VisitId`, `ReferenceDate` (`yyyy-MM-ddTHH:mm:00`), `LocationName`, `ServiceName`, `CurrentEntityStatus`; `CancellationAllowed` is false here whatever the visit |
+| One visit | `/VisitGet?visitId&url=/VisitGet&position` → the same fields, with the real `CancellationAllowed` |
+| Book | `/AppointmentSet?ServiceId&appointmentDate&appointmentTime&position` (the day's `calendarDate`, the slot's `Time`) → the visit, with `VisitId`; listed at once |
+| Cancel | `/AppointmentCancel?visitId&url=/AppointmentCancel&position` → the visit with `CurrentEntityStatus` 15 ("Canceled"); gone from the list at once |
+
+- `position` is `{"lat","lng","accuracy"}` as JSON; the application sends a fixed default when the browser shares no location. `AppointmentSet` and `AppointmentCancel` answer 404 without it.
+- A booked time leaves the free times of its day, and the portal's own appointments list (`/Zimunet/`) does not show pharmacy visits.
+- The hand-over is for the family member the appointments application opened for: `/UserGetInfo` names a different `username` for a linked child than for the signed-in person, and the same one across hand-overs.
+- The application answers 429, or with a `captchakey` header, when it wants a CAPTCHA. This client stops there.
+- Both hosts set Imperva cookies for all of `clalit.co.il`. Sent on to the portal they break the next hand-over (`/Zimunet/Pharmacy` stops answering 302), so the transport neither keeps cookies from these hosts nor sends them any.
+- Not followed: the questionnaire calls (`PrepareVisit`; every pharmacy had `DynamicFormsEnabled` false), check-in, postponing, and medicine orders (`MedicineToDoor.aspx`, a different application).
 
 ## Labs
 

@@ -1,6 +1,7 @@
 import { PATHS, PORTAL_ORIGIN } from "./constants.js";
 import { UpstreamError } from "./errors.js";
 import { ClalitAppointments } from "./appointments.js";
+import { ClalitPharmacy } from "./pharmacy.js";
 import { ClalitAuth, type LoginOptions, type LoginPrompts } from "./auth.js";
 import { FamilyScope, type FamilyMember } from "./family.js";
 import { ClalitReaders } from "./readers.js";
@@ -18,6 +19,7 @@ export type ClalitClient = ClalitReaders & {
    */
   checkSession(): Promise<void>;
   appointments: ClalitAppointments;
+  pharmacy: ClalitPharmacy;
   familyMembers(): Promise<FamilyMember[]>;
   /**
    * Runs `fn` with `member` (a first name from `familyMembers`; the signed-in
@@ -30,8 +32,10 @@ export type ClalitClient = ClalitReaders & {
 function wrapClient(transport: ClalitTransport, auth: ClalitAuth): ClalitClient {
   const readers = new ClalitReaders(transport);
   const family = new FamilyScope(transport);
+  const appointments = new ClalitAppointments(transport, family);
   return Object.assign(readers, {
-    appointments: new ClalitAppointments(transport, family),
+    appointments,
+    pharmacy: new ClalitPharmacy(transport, family, appointments),
     familyMembers: () => family.list(),
     asMember: <T>(member: string | undefined, fn: () => Promise<T>) => family.run(member, fn),
     exportSession: () => transport.exportSession(),

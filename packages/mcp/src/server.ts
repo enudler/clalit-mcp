@@ -32,7 +32,7 @@ import {
   getClient,
   withClient,
 } from "./tools.js";
-import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool, writesAllowed } from "./appointment-tools.js";
+import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool, pharmacyAllowed, writesAllowed } from "./appointment-tools.js";
 
 const instructions = (): string => [
   `Unofficial Clalit client: reads records${writesAllowed() ? ", and books or cancels appointments," : " and finds appointment slots"} for the signed-in person and their linked family members.`,
@@ -42,6 +42,11 @@ const instructions = (): string => [
   writesAllowed()
     ? "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat."
     : "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots. This server cannot book or cancel.",
+  ...(pharmacyAllowed()
+    ? [
+        `Pharmacy visits (a booked time at a Clalit pharmacy, not a medicine order): search_pharmacies → find_pharmacy_slots${writesAllowed() ? " → book_pharmacy_visit; list_pharmacy_visits; cancel_pharmacy_visit, under the same preview-then-confirmation rule" : "; list_pharmacy_visits"}. list_appointments does not show them.`,
+      ]
+    : []),
   "Sign-in is interactive CAPTCHA+SMS on the user's machine; Imperva blocks datacenter IPs.",
   "Preserve Hebrew source text, units, ranges, and dates.",
   "Lab PDFs, document PDFs, imaging reports and referrals are original bytes; prescription/lab-order PDFs are out of scope.",

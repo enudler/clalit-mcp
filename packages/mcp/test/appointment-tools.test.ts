@@ -5,6 +5,7 @@ import { setClientSource } from "../src/tools.js";
 
 describe("book_appointment confirmation", () => {
   process.env.CLALIT_ALLOW_BOOKING = "1";
+  process.env.CLALIT_ALLOW_PHARMACY = "1";
   const calls: boolean[] = [];
   setClientSource(async () =>
     ({
@@ -13,6 +14,12 @@ describe("book_appointment confirmation", () => {
           calls.push(execute);
           return { done: execute, summary: "s" };
         },
+        cancel: async (_member: unknown, _selector: unknown, execute: boolean) => {
+          calls.push(execute);
+          return { done: execute, summary: "s" };
+        },
+      },
+      pharmacy: {
         cancel: async (_member: unknown, _selector: unknown, execute: boolean) => {
           calls.push(execute);
           return { done: execute, summary: "s" };
@@ -42,6 +49,11 @@ describe("book_appointment confirmation", () => {
     await expect(book()).rejects.toThrow(/turned off/);
     expect(appointmentTools().map((t) => t.name)).not.toContain("book_appointment");
     process.env.CLALIT_ALLOW_BOOKING = "1";
+
+    delete process.env.CLALIT_ALLOW_PHARMACY;
+    await expect(callAppointmentTool("list_pharmacy_visits", {})).rejects.toThrow(/Pharmacy visits are turned off/);
+    expect(appointmentTools().map((t) => t.name).filter((n) => n.includes("pharmac"))).toEqual([]);
+    process.env.CLALIT_ALLOW_PHARMACY = "1";
     expect(appointmentTools().find((t) => t.name === "book_appointment")?.annotations?.destructiveHint).toBe(true);
     expect(calls).toEqual([]);
   });
@@ -60,8 +72,10 @@ describe("book_appointment confirmation", () => {
     const booked = (await book()).confirmation;
     await expect(cancel({ confirmation: booked })).rejects.toThrow(/different arguments/);
     const { confirmation } = await cancel();
-    await cancel({ confirmation });
-    expect(calls).toEqual([false, false, true]);
+    await expect(callAppointmentTool("cancel_pharmacy_visit", { member: "Kid", date: "21.12.2026", time: "17:10", confirmation })).rejects.toThrow(/different arguments/);
+    const again = (await cancel()).confirmation;
+    await cancel({ confirmation: again });
+    expect(calls).toEqual([false, false, false, true]);
   });
 
   test("a made-up code books nothing", async () => {

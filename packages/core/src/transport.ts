@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Cookie, CookieJar, type SerializedCookieJar } from "tough-cookie";
 import {
   ALLOWED_ORIGINS,
+  COOKIELESS_ORIGINS,
   DEFAULT_IDLE_TTL_MS,
   MIN_REQUEST_GAP_MS,
   PORTAL_ORIGIN,
@@ -36,6 +37,8 @@ export interface TransportOptions {
 export interface TransportRequestInit extends RequestInit {
   /** When true, do not treat login-shaped HTML as session expiry (auth flows). */
   allowLoginHtml?: boolean;
+  /** Lets this one request go to the pharmacy booking hosts, which nothing else may reach. */
+  pharmacyBooking?: boolean;
 }
 
 /** Browser / Playwright cookie shape (values never logged). */
@@ -58,9 +61,9 @@ function originOf(url: string): string {
   return new URL(url).origin;
 }
 
-function assertAllowed(url: string): void {
+function assertAllowed(url: string, pharmacyBooking = false): void {
   const origin = originOf(url);
-  if (!ALLOWED_ORIGINS.has(origin)) {
+  if (!ALLOWED_ORIGINS.has(origin) && !(pharmacyBooking && COOKIELESS_ORIGINS.has(origin))) {
     throw new ClalitError("ORIGIN_NOT_ALLOWED", "Request target is outside the Clalit allowlist.");
   }
 }
@@ -272,7 +275,7 @@ export class ClalitTransport {
   async request(input: string | URL, init: TransportRequestInit = {}): Promise<Response> {
     const run = async (): Promise<Response> => {
       const url = String(input);
-      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url);
+      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking);
       const absolute = url.startsWith("http") ? url : PORTAL_ORIGIN + url;
 
       const gap = this.#minGapMs - (this.#now() - this.#lastRequestAt);
@@ -280,7 +283,8 @@ export class ClalitTransport {
         await new Promise((r) => setTimeout(r, gap));
       }
 
-      const cookieHeader = await this.#jar.getCookieString(absolute);
+      const cookieless = COOKIELESS_ORIGINS.has(new URL(absolute).origin);
+      const cookieHeader = cookieless ? "" : await this.#jar.getCookieString(absolute);
       const headers = new Headers(init.headers);
       if (cookieHeader && !headers.has("cookie")) headers.set("cookie", cookieHeader);
       // Ordinary browser UA; Imperva rejects datacenter/bot fingerprints.
@@ -297,7 +301,7 @@ export class ClalitTransport {
           signal: controller.signal,
         });
         this.#lastRequestAt = this.#now();
-        await this.#storeSetCookies(absolute, response);
+        if (!cookieless) await this.#storeSetCookies(absolute, response);
         await debugTee(absolute, init.method ?? "GET", response);
 
         if (response.status === 401 || response.status === 403) {
@@ -369,7 +373,10 @@ export class ClalitTransport {
     const domainMatch = /(?:^|;\s*)domain\s*=\s*([^;]+)/i.exec(raw);
     if (!domainMatch?.[1]) return;
     const domain = domainMatch[1].trim();
-    if (!domain) return;
+    // As a browser does: a host sets cookies for itself or a parent domain, never for another host.
+    const host = new URL(url).hostname;
+    const bare = domain.replace(/^\./, "");
+    if (!bare || (host !== bare && !host.endsWith(`.${bare}`))) return;
     try {
       await this.#jar.setCookie(raw, urlForCookieDomain(domain, "/"), { loose: true });
     } catch {
@@ -423,8 +430,12 @@ export function responseSetCookieNames(response: Response): string[] {
  * CLALIT_DEBUG_DIR: when set, every response body is also written there as
  * `<n>_<METHOD>_<path>.<ext>` (mode 0600) so a reader can be checked against
  * what the portal actually answered. Bodies hold the member's record; the
- * directory must stay private. Headers and cookies are never written.
+ * directory must stay private. Headers and cookies are never written, and
+ * neither is anything that signs in elsewhere: the portal's hand-over pages,
+ * an answer from the pharmacy booking hosts (the first is its token), or a
+ * redirect off the page's own host, whose body repeats the hand-over.
  */
+const HANDOVER_PATHS = /\/TamuzTransferContentByService\.aspx$|^\/Zimunet\/Pharmacy$/i;
 let debugSeq = 0;
 async function debugTee(url: string, method: string, response: Response): Promise<void> {
   const dir = process.env.CLALIT_DEBUG_DIR;
@@ -432,6 +443,8 @@ async function debugTee(url: string, method: string, response: Response): Promis
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const u = new URL(url);
+    const location = response.headers.get("location");
+    if (COOKIELESS_ORIGINS.has(u.origin) || HANDOVER_PATHS.test(u.pathname) || (location && new URL(location, u).origin !== u.origin)) return;
     const ct = response.headers.get("content-type") ?? "";
     const ext = /pdf|octet/i.test(ct) ? "bin" : /json/i.test(ct) ? "json" : "html";
     const name = `${String(++debugSeq).padStart(3, "0")}_${method.toUpperCase()}_${response.status}_${u.pathname.replace(/^\/OnlineWeb\//i, "").replace(/[^\w.-]+/g, "_")}.${ext}`;

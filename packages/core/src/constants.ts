@@ -1,6 +1,16 @@
 /** Observed Clalit e-services origin (redacted endpoint map). */
 export const PORTAL_ORIGIN = "https://e-services.clalit.co.il";
 
+/** The pharmacy booking application the portal hands over to, and the host its API is on (Q-nomy MyVisit, run for Clalit). */
+export const MYVISIT_ORIGIN = "https://clalitmyvisit.clalit.co.il";
+export const MYVISIT_API_ORIGIN = "https://central.qnomy.com";
+
+/**
+ * The pharmacy booking hosts. Only a request that names itself as pharmacy booking reaches them, and they
+ * get no cookies and keep none: theirs are set for all of clalit.co.il and would ride along to the portal.
+ */
+export const COOKIELESS_ORIGINS = new Set([MYVISIT_ORIGIN, MYVISIT_API_ORIGIN]);
+
 /** Hosts this client may contact. Never widen without evidence. */
 export const ALLOWED_ORIGINS = new Set([
   PORTAL_ORIGIN,

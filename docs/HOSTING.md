@@ -57,7 +57,7 @@ browser ──access proxy (your own sign-in)──► reverse proxy ──► c
 1. `cp .env.example .env`, then set:
    - `CLALIT_MCP_TOKEN`: the bearer token, 32 characters or more (`openssl rand -hex 32`). The server does not start without it.
    - `CLALIT_LOGIN_DOMAIN`: the host name your reverse proxy serves the sign-in page on. The page answers to that host name only.
-   - `CLALIT_ALLOW_BOOKING` and `CLALIT_SESSION_LENGTH` if you want other than the defaults (booking off, 1 day).
+   - `CLALIT_ALLOW_BOOKING`, `CLALIT_ALLOW_PHARMACY` and `CLALIT_SESSION_LENGTH` if you want other than the defaults (booking off, pharmacy visits off, 1 day).
 2. `docker compose up -d --build`, on a residential connection.
 3. Point the gateway at `http://clalit-mcp:3000/mcp` with `Authorization: Bearer <CLALIT_MCP_TOKEN>`. It is `POST` only and stateless, so a gateway can call it without an MCP session id.
 4. Open `https://<CLALIT_LOGIN_DOMAIN>/` and sign in.
@@ -70,7 +70,7 @@ What the example compose file assumes, and what you must supply:
 
 ### Booking
 
-`book_appointment` and `cancel_appointment` exist only with `CLALIT_ALLOW_BOOKING=1`. Each takes a preview call and then a call with a one-time code, but the code passes through the model: text in a document or a portal page could talk a model into previewing and confirming on its own. The real barrier is the client's approval prompt, so turn booking on only where the client or gateway asks the user before running these two tools (they are marked destructive), and never where tools are auto-approved.
+`book_appointment`, `cancel_appointment`, `book_pharmacy_visit` and `cancel_pharmacy_visit` exist only with `CLALIT_ALLOW_BOOKING=1`. Each takes a preview call and then a call with a one-time code, but the code passes through the model: text in a document or a portal page could talk a model into previewing and confirming on its own. The real barrier is the client's approval prompt, so turn booking on only where the client or gateway asks the user before running these four tools (they are marked destructive), and never where tools are auto-approved.
 
 ### The token and the session
 
