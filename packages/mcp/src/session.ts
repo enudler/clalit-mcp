@@ -18,12 +18,28 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { clearSession, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
+import { ClalitB2C, ClalitTransport } from "@clalit/core";
+import { clearSession, loadB2C, loadSession, saveB2C, saveSession, sessionPath } from "@clalit/cli/store";
 import { SessionKeeper, SignInRequired, type KeeperStatus } from "./keeper.js";
 import { LoginPage } from "./login-page.js";
 import { DEFAULT_SESSION_LENGTH, PAGE_HEADERS, SESSION_LENGTHS, messagePage, signInPage, statusPage } from "./pages.js";
 
 const log = (line: string): void => console.error(`[clalit-mcp] ${line}`);
+
+/**
+ * The "always on" refresher, wired only when CLALIT_B2C=1 and a b2c.json exists. Trades the stored
+ * BIO credential for fresh tokens headlessly and saves the rolled refresh token. A dedicated cookieless
+ * transport (B2C/APIM are Bearer-only); nothing here consumes the token yet — the readers stay on WebForms.
+ */
+const B2C_REFRESH: (() => Promise<void>) | undefined =
+  process.env.CLALIT_B2C === "1"
+    ? async () => {
+        const cred = await loadB2C();
+        if (!cred) return;
+        const { credential } = await new ClalitB2C(new ClalitTransport()).refresh(cred);
+        await saveB2C(credential);
+      }
+    : undefined;
 
 export interface SessionStatus extends KeeperStatus {
   /** Where the user signs in, once the sign-in page is up. */
@@ -33,6 +49,7 @@ export interface SessionStatus extends KeeperStatus {
 export class SessionManager {
   readonly keeper = new SessionKeeper({
     store: { load: loadSession, save: saveSession, clear: clearSession },
+    ...(B2C_REFRESH ? { b2cRefresh: B2C_REFRESH } : {}),
   });
   readonly #csrf = randomBytes(16).toString("hex");
   readonly #host = process.env.CLALIT_LOGIN_HOST || "127.0.0.1";

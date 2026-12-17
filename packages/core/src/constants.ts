@@ -6,10 +6,38 @@ export const MYVISIT_ORIGIN = "https://clalitmyvisit.clalit.co.il";
 export const MYVISIT_API_ORIGIN = "https://central.qnomy.com";
 
 /**
+ * The mobile app's "always on" path (CLALIT_B2C): Azure AD B2C for tokens and an Azure APIM JSON
+ * gateway for data, both Bearer-only. Reached only by a request that names itself `b2c`; cookieless
+ * like the booking hosts (B2C sets its own cookies that have no place in the portal jar). Public
+ * constants — like PORTAL_ORIGIN; no secret lives here. client_id and scope confirmed against live
+ * 400 bodies (2026-12-17); real credentials never appear in this repo.
+ */
+export const B2C_ORIGIN = "https://b2cprod-cloud.clalit.co.il";
+export const APIM_ORIGIN = "https://apimprod-cloud.clalit.co.il";
+export const B2C_TENANT = "clalitb2cprod.onmicrosoft.com";
+export const B2C_CLIENT_ID = "1be02d9e-f580-4b4b-9145-87ef2ac21496";
+export const B2C_POLICIES = {
+  login: "B2C_1A_Clalit_ROPC_Login_PlainText",
+  otp: "B2C_1A_Clalit_ROPC_OTP_PlainText",
+  otpResend: "B2C_1A_Clalit_ROPC_OTP_Resend_PlainText",
+  otpVerify: "B2C_1A_Clalit_ROPC_OTP_Verify_PlainText",
+  bio: "B2C_1A_Clalit_ROPC_BIO_PlainText",
+  bioRegister: "B2C_1A_Clalit_ROPC_BIO_Register_PlainText",
+  bioRegisterOtp: "B2C_1A_Clalit_ROPC_BIO_Register_OTP_PlainText",
+} as const;
+/** B2C requires the self-scope plus offline_access to issue a refresh token. */
+export const b2cScope = (): string => `openid ${B2C_CLIENT_ID} offline_access`;
+export const b2cTokenUrl = (policy: string): string =>
+  `${B2C_ORIGIN}/${B2C_TENANT}/${policy}/oauth2/v2.0/token`;
+
+export const B2C_ORIGINS = new Set([B2C_ORIGIN, APIM_ORIGIN]);
+
+/**
  * The pharmacy booking hosts. Only a request that names itself as pharmacy booking reaches them, and they
  * get no cookies and keep none: theirs are set for all of clalit.co.il and would ride along to the portal.
+ * The B2C/APIM hosts are cookieless for the same reason, behind the `b2c` request flag instead.
  */
-export const COOKIELESS_ORIGINS = new Set([MYVISIT_ORIGIN, MYVISIT_API_ORIGIN]);
+export const COOKIELESS_ORIGINS = new Set([MYVISIT_ORIGIN, MYVISIT_API_ORIGIN, B2C_ORIGIN, APIM_ORIGIN]);
 
 /** Hosts this client may contact. Never widen without evidence. */
 export const ALLOWED_ORIGINS = new Set([

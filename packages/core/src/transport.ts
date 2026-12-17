@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Cookie, CookieJar, type SerializedCookieJar } from "tough-cookie";
 import {
   ALLOWED_ORIGINS,
+  B2C_ORIGINS,
   COOKIELESS_ORIGINS,
   DEFAULT_IDLE_TTL_MS,
   MIN_REQUEST_GAP_MS,
@@ -39,6 +40,8 @@ export interface TransportRequestInit extends RequestInit {
   allowLoginHtml?: boolean;
   /** Lets this one request go to the pharmacy booking hosts, which nothing else may reach. */
   pharmacyBooking?: boolean;
+  /** Lets this one request go to the B2C / APIM hosts (the "always on" path), which nothing else may reach. */
+  b2c?: boolean;
 }
 
 /** Browser / Playwright cookie shape (values never logged). */
@@ -61,9 +64,13 @@ function originOf(url: string): string {
   return new URL(url).origin;
 }
 
-function assertAllowed(url: string, pharmacyBooking = false): void {
+function assertAllowed(url: string, pharmacyBooking = false, b2c = false): void {
   const origin = originOf(url);
-  if (!ALLOWED_ORIGINS.has(origin) && !(pharmacyBooking && COOKIELESS_ORIGINS.has(origin))) {
+  const allowed =
+    ALLOWED_ORIGINS.has(origin) ||
+    (pharmacyBooking && COOKIELESS_ORIGINS.has(origin)) ||
+    (b2c && B2C_ORIGINS.has(origin));
+  if (!allowed) {
     throw new ClalitError("ORIGIN_NOT_ALLOWED", "Request target is outside the Clalit allowlist.");
   }
 }
@@ -275,7 +282,7 @@ export class ClalitTransport {
   async request(input: string | URL, init: TransportRequestInit = {}): Promise<Response> {
     const run = async (): Promise<Response> => {
       const url = String(input);
-      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking);
+      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking, init.b2c);
       const absolute = url.startsWith("http") ? url : PORTAL_ORIGIN + url;
 
       const gap = this.#minGapMs - (this.#now() - this.#lastRequestAt);

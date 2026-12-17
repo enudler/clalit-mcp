@@ -55,6 +55,7 @@ Files:
 | File | Contents | Mode |
 | --- | --- | --- |
 | `session.json` | Serialized cookie jar + `authenticatedAt` (+ `userAgent` after `login --browser`) | `0600` |
+| `b2c.json` | "Always on" (CLALIT_B2C): device BIO credential — Israeli ID (`username`), `deviceId`, client-generated `bioSecret`, last `refreshToken` | `0600` |
 | `browser-profile/` | The browser profile `login --browser` opens (the browser's own cookie store, encrypted by the browser as usual) | `0700` |
 | `login-record-*.json` | `login --browser --record`: the sign-in's request **shapes** — paths, query keys, field names, value classes and lengths, cookie **names** (never a value) | `0600` |
 | `captcha-rejected-*.json` | Redacted CAPTCHA_REJECTED dump (HTML field shape + POST **keys** only; no ID/captcha/viewstate values) | `0600` |
@@ -89,6 +90,28 @@ Start with `why.why` in the newest `login-hops-*.json`. The same reason code is 
 
 On a residential machine, login may optionally warm those defense cookies via **Playwright** (Chrome channel when available) before the Node CAPTCHA/OTP chain, then merges `Domain=.clalit.co.il` cookies into the tough-cookie jar with `loose` parsing. Playwright is a **devDependency** only (`npm install` in this repo). Login works without it; when Playwright is missing, the warm step is skipped.
 
+
+## Always on (Azure AD B2C) — `CLALIT_B2C=1`, off by default
+
+The mobile app does not use the WebForms cookie session. It signs in through **Azure AD B2C** custom ROPC
+policies (tenant `clalitb2cprod.onmicrosoft.com`) and reads data from an **Azure APIM** JSON gateway with a
+Bearer token. B2C issues a **refresh token** (`offline_access`) and registers a device-bound **BIO** credential
+(a client-generated secret + device id, both plain strings), so after one SMS sign-in a server refreshes
+**headlessly for weeks, no CAPTCHA, no OTP** — the "always on" the WebForms path can't give.
+
+Flow (`packages/core/src/b2c.ts`): `login(id, password)` → `sendOtp` (SMS) → `verifyOtp(otp)` → `registerBio`
+(generates + stores the device secret) once; then `refresh(credential)` headlessly. The BIO refresh body
+(confirmed live): `grant_type=password`, `client_id`, `scope=openid <client_id> offline_access`, `username`
+(ID), `password` (the BIO secret), `deviceId`. A revoked/expired device fails the policy's REST credential
+check → `REAUTHENTICATION_REQUIRED` (sign in again).
+
+Hosts are public constants (`B2C_ORIGIN`, `APIM_ORIGIN` in `constants.ts`), reached only by a request that sets
+the per-request `b2c` flag — cookieless, mirroring the pharmacy booking hosts. No credential, ID, `client_id`
+secret or token is in the repo; all live only in `b2c.json` (0600) at runtime.
+
+When `CLALIT_B2C=1` and a `b2c.json` exists, the session keeper refreshes the B2C token on every keep-alive
+round, independent of the WebForms session (its failures never touch WebForms). The readers still run on
+WebForms; wiring them onto the APIM gateway is the v2 step.
 
 ## Idle TTL
 

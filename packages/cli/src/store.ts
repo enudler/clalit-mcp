@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ClalitSession } from "@clalit/core";
+import type { B2CCredential, ClalitSession } from "@clalit/core";
 
 export function configDir(): string {
   if (process.env.CLALIT_CONFIG_DIR) return process.env.CLALIT_CONFIG_DIR;
@@ -12,6 +12,10 @@ export function configDir(): string {
 
 export function sessionPath(): string {
   return join(configDir(), "session.json");
+}
+
+export function b2cPath(): string {
+  return join(configDir(), "b2c.json");
 }
 
 async function writePrivate(path: string, data: string): Promise<void> {
@@ -46,6 +50,26 @@ export async function loadSession(): Promise<ClalitSession | undefined> {
 export async function clearSession(): Promise<void> {
   const { unlink } = await import("node:fs/promises");
   await unlink(sessionPath()).catch(() => undefined);
+}
+
+/** The B2C "always on" credential (device id + BIO secret + refresh token). Same 0600 handling as the session. */
+export async function saveB2C(cred: B2CCredential): Promise<void> {
+  await writePrivate(b2cPath(), JSON.stringify(cred, null, 2));
+}
+
+export async function loadB2C(): Promise<B2CCredential | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(b2cPath(), "utf8")) as B2CCredential;
+    if (parsed?.version !== 1 || !parsed.deviceId || !parsed.bioSecret) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function clearB2C(): Promise<void> {
+  const { unlink } = await import("node:fs/promises");
+  await unlink(b2cPath()).catch(() => undefined);
 }
 
 /** The key ref tokens are signed with, made once and kept beside the session. */
