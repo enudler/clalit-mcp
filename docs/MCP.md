@@ -25,16 +25,18 @@ Every tool except `list_family_members` and the three `clalit_*` tools takes an 
 17. `list_appointments`: upcoming visits, from the appointments application
 18. `list_specializations`: specialist professions the portal books online
 19. `search_doctors`: required `specialization`, optional `city` / `doctorName`
-20. `find_appointment_slots`: required `kind`: `family` (the member's family or pediatric clinic) or `specialist` (with `specialization` + `doctor`); optional `date`
-21. `book_appointment`: only with `CLALIT_ALLOW_BOOKING=1`. `kind`, `date`, `time`, optional `doctor` / `visitType`; the first call previews and returns a confirmation code, a second call with `confirmation` books
+20. `find_appointment_slots`: required `kind`: `family` (the member's family or pediatric clinic), `specialist` (with `specialization` + `doctor`) or `smile` (a Clalit Smile dental clinic, with `service` + `clinic`); optional `city`, `date`
+21. `book_appointment`: only with `CLALIT_ALLOW_BOOKING=1`. `kind`, `date`, `time`, optional `doctor` / `visitType` / `specialization` / `service` / `clinic`; the first call previews and returns a confirmation code, a second call with `confirmation` books
 22. `cancel_appointment`: only with `CLALIT_ALLOW_BOOKING=1`. `date`, `time`, optional `doctor`; preview, then `confirmation`
-Pharmacy visits (23–27) exist only with `CLALIT_ALLOW_PHARMACY=1`: they sign the member in at a booking service outside Clalit's own hosts.
+23. `list_smile_services`: the Clalit Smile (dental) services the member can book online; they differ by member
+24. `search_smile_clinics`: required `service`, optional `city` (the member's home city when omitted) / `page`; clinics in the city's area, nearest first, with address, phone and next free date. Slots and booking go through 20–21 with `kind: smile`; cancelling is 22 as usual
+Pharmacy visits (25–29) exist only with `CLALIT_ALLOW_PHARMACY=1`: they sign the member in at a booking service outside Clalit's own hosts.
 
-23. `search_pharmacies`: required `query` (part of a pharmacy's name, or a city, in Hebrew); optional `page`
-24. `find_pharmacy_slots`: required `pharmacy` (a name from `search_pharmacies`), optional `city` (when the name is used in several) and `date`
-25. `list_pharmacy_visits`: upcoming booked pharmacy visits; they are not in `list_appointments`
-26. `book_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `pharmacy`, `date`, `time`, optional `city`; preview, then `confirmation`
-27. `cancel_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `date`, `time`; preview, then `confirmation`
+25. `search_pharmacies`: required `query` (part of a pharmacy's name, or a city, in Hebrew); optional `page`
+26. `find_pharmacy_slots`: required `pharmacy` (a name from `search_pharmacies`), optional `city` (when the name is used in several) and `date`
+27. `list_pharmacy_visits`: upcoming booked pharmacy visits; they are not in `list_appointments`
+28. `book_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `pharmacy`, `date`, `time`, optional `city`; preview, then `confirmation`
+29. `cancel_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `date`, `time`; preview, then `confirmation`
 
 Booking a specialist has not been verified against the live portal yet. Read the preview before confirming, and check `list_appointments` afterwards.
 

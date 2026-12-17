@@ -1,7 +1,8 @@
 /**
  * The portal's appointments application ("Zimunet"): upcoming visits, free
- * slots, booking and cancelling. It is a separate application on the portal
- * origin that the portal signs the selected family member into.
+ * slots (family, specialists, Clalit Smile dental clinics), booking and
+ * cancelling. It is a separate application on the portal origin that the
+ * portal signs the selected family member into.
  *
  * Slot and visit ids are minted per listing and go stale with the next one, so
  * nothing here hands an id out: a booking or a cancellation names the visit by
@@ -21,6 +22,8 @@ const ZIMUNET_HOME = "/Zimunet/";
 const FAMILY_SLOTS = "/Zimunet/AvailableVisit/Family/Family";
 const DIARY = "/Zimunet/Diary";
 const SEARCH_DIARIES = "/Zimunet/Diary/SearchDiaries";
+const SMILE = "/Zimunet/SmileClinic/Index/ClalitSmile";
+const SEARCH_SMILE = "/Zimunet/SmileClinic/SearchSmileClinicsDiaries";
 const PHARMACY = "/Zimunet/Pharmacy";
 const NO_VISIT = "00000000-0000-0000-0000-000000000000";
 
@@ -29,7 +32,7 @@ const CREATE_PATH = /^\/Zimunet\/AvailableVisit\/Create(Family)?\/[\w-]+$/;
 const CANCEL_PATH = /^\/Zimunet\/Visit\/Cancel\/[\w-]+$/;
 const VISIT_TYPE_DIALOG_PATH = /^\/Zimunet\/AvailableVisit\/ShowSelect\w+VisitType$/;
 const CANCEL_DIALOG_PATH = /^\/Zimunet\/Visit\/ShowCancelVisit\/[\w-]+$/;
-const SLOTS_PAGE_PATH = /^\/Zimunet\/AvailableVisit\/Index\/[\w-]+$/;
+const SLOTS_PAGE_PATH = /^\/Zimunet\/AvailableVisit\/(Index|Smile)\/[\w-]+$/;
 
 const DATE_RE = /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/;
 
@@ -61,6 +64,8 @@ export interface SlotsResult {
   /** What the slots are for, as the portal titles the page (a doctor, or family and pediatric medicine). */
   title: string;
   clinic?: string;
+  address?: string;
+  phone?: string;
   /** The day the slots are of (dd.MM.yyyy); absent when the portal showed no day. */
   date?: string;
   /** Days with free slots in the month of `date` (dd.MM.yyyy). */
@@ -96,15 +101,28 @@ export interface DoctorSearch {
   page?: number;
 }
 
-/** Whose diary: the member's family or pediatric clinic, or one specialist found by a search. */
-export type SlotTarget = { kind: "family" } | ({ kind: "specialist"; doctor: string; clinic?: string } & DoctorSearch);
+export type SmileClinic = Omit<DoctorResult, "doctor" | "profession">;
+
+export interface SmileSearch {
+  /** A name or code from `smileServices()`. */
+  service: string;
+  /** Defaults to the member's home city; the portal answers with the clinics of its area, nearest first. */
+  city?: string;
+  page?: number;
+}
+
+/** Whose diary: the member's family or pediatric clinic, one specialist found by a search, or one Clalit Smile (dental) clinic. */
+export type SlotTarget =
+  | { kind: "family" }
+  | ({ kind: "specialist"; doctor: string; clinic?: string } & DoctorSearch)
+  | ({ kind: "smile"; clinic: string } & SmileSearch);
 
 export type VisitType = "clinic" | "phone" | "video";
 
 export interface BookRequest {
   date: string;
   time: string;
-  /** Needed when several doctors have a slot at that time. */
+  /** Needed when several doctors (or dental providers) have a slot at that time. */
   doctor?: string;
   visitType?: VisitType;
 }
@@ -165,7 +183,9 @@ export function parseVisits(html: string): LinkedVisit[] {
         ...(cancelLink ? { cancelLink } : {}),
       };
     })
-    .get();
+    .get()
+    // An empty list is one `li.visit` holding a "no visits" message.
+    .filter((v) => v.date);
 }
 
 type LinkedSlot = Slot & { link: string; direct: boolean };
@@ -238,21 +258,23 @@ export function parseSpecializations(html: string): { items: Array<Specializatio
 
 type LinkedDoctor = DoctorResult & { link?: string };
 
+/** A specialist search lists doctors; a Clalit Smile search lists clinics in the same rows, with no doctor and no `.diaryClinic` wrapper. */
 export function parseDoctors(fragment: string): { summary: string; doctors: LinkedDoctor[] } {
   const $ = cheerio.load(fragment);
   const doctors = $("li.diary")
     .map((_, li) => {
       const el = $(li);
-      const details = el.find(".diaryClinic div.clinicDetails").map((__, d) => text($(d).text())).get();
+      const box = el.find(".diaryClinic").length ? el.find(".diaryClinic") : el;
+      const details = box.find("div.clinicDetails").map((__, d) => text($(d).text())).get();
       const address = details.find((d) => d.startsWith("כתובת"));
       const distance = details.find((d) => d.startsWith("מרחק"));
       const phone = text(el.find(".clinicTelephone").first().text());
-      const next = DATE_RE.exec(el.find("span.visitDateTime").first().text());
+      const next = DATE_RE.exec(el.find("span.visitDateTime").first().text() || (details.find((d) => d.startsWith("מועד")) ?? ""));
       const link = el.find("a.diaryButton").attr("data-action-link");
       return {
         doctor: text(el.find(".doctorName").first().text()),
         profession: text(el.find(".professionName").first().text()),
-        clinic: text(el.find(".diaryClinic a.clinicDetails").first().text()),
+        clinic: text(box.find("a.clinicDetails").first().text()),
         ...(address ? { address: afterColon(address) } : {}),
         ...(distance ? { distance: afterColon(distance) } : {}),
         ...(phone ? { phone } : {}),
@@ -270,7 +292,12 @@ interface AjaxAnswer {
   message?: unknown;
 }
 
-const htmlText = (value: unknown): string => (typeof value === "string" ? text(cheerio.load(value).text()) : "");
+/** A message comes as a dialog fragment; its words are in `.content`, beside a close button. */
+const htmlText = (value: unknown): string => {
+  if (typeof value !== "string") return "";
+  const $ = cheerio.load(value);
+  return text($(".content").text() || $.root().text());
+};
 /** What the application said in words, when an answer carries a message in place of a result. */
 const said = (answer: AjaxAnswer): string => htmlText(answer.data) || htmlText(answer.message);
 
@@ -297,6 +324,22 @@ export class ClalitAppointments {
       await this.#enter(selected);
       const found = await this.#search(query);
       return { summary: found.summary, doctors: found.doctors.map(({ link: _, ...doctor }) => doctor) };
+    });
+  }
+
+  /** The dental services the member can book online at Clalit Smile; they differ by member. */
+  smileServices(member?: string): Promise<Specialization[]> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      return parseSpecializations(await this.#page(SMILE)).items.map(({ code, name }) => ({ code, name }));
+    });
+  }
+
+  searchSmileClinics(member: string | undefined, query: SmileSearch): Promise<{ summary: string; pages: number; clinics: SmileClinic[] }> {
+    return this.family.run(member, async (selected) => {
+      await this.#enter(selected);
+      const found = await this.#searchSmile(query);
+      return { ...found, clinics: found.clinics.map(({ link: _, ...clinic }) => clinic) };
     });
   }
 
@@ -449,7 +492,21 @@ export class ClalitAppointments {
 
   async #slots(target: SlotTarget, date: string | undefined): Promise<Omit<SlotsResult, "slots"> & { slots: LinkedSlot[] }> {
     let path = FAMILY_SLOTS;
-    if (target.kind === "specialist") {
+    let place: { address?: string; phone?: string } = {};
+    if (target.kind === "smile") {
+      // The list is paged with no name filter, so the pages are walked; a clinic's name is matched whole, which is why the first match ends it.
+      // ponytail: the page count is the highest the first page's pager links to (3 seen); follow each page's own pager if a search ever outgrows it.
+      const wanted = text(target.clinic);
+      let found = await this.#searchSmile({ ...target, page: 1 });
+      let match = found.clinics.find((c) => c.link && c.clinic === wanted);
+      for (let page = 2; !match && page <= found.pages; page++) {
+        found = await this.#searchSmile({ ...target, page });
+        match = found.clinics.find((c) => c.link && c.clinic === wanted);
+      }
+      if (!match) throw new AppointmentError(`No Clalit Smile clinic named "${wanted}" in: ${found.summary || "the search"}.`);
+      place = match;
+      path = this.#link(match.link!, SLOTS_PAGE_PATH);
+    } else if (target.kind === "specialist") {
       // The list is paged, so the search is narrowed to the doctor: the first word after the title is what the portal's name filter takes.
       const word = text(target.doctor).split(" ").find((w) => !/["'׳״.]/.test(w));
       const found = await this.#search({ ...target, ...(target.doctorName ?? word ? { doctorName: target.doctorName ?? word! } : {}) });
@@ -459,6 +516,7 @@ export class ClalitAppointments {
           `${matches.length || "No"} doctor(s) match "${target.doctor}"${target.clinic ? ` at "${target.clinic}"` : ""}. Found: ${found.doctors.map((d) => `${d.doctor} (${d.clinic})`).join("; ") || "none"}.`,
         );
       }
+      place = matches[0]!;
       path = this.#link(matches[0]!.link!, SLOTS_PAGE_PATH);
     }
     const page = await this.#page(path);
@@ -484,6 +542,8 @@ export class ClalitAppointments {
     return {
       title: context.title,
       ...(context.clinic ? { clinic: context.clinic } : {}),
+      ...(place.address ? { address: place.address } : {}),
+      ...(place.phone ? { phone: place.phone } : {}),
       ...(shown.date ? { date: shown.date } : {}),
       availableDays,
       slots: shown.slots.map((s) => (s.doctor ? s : { ...s, doctor: context.title })),
@@ -506,6 +566,24 @@ export class ClalitAppointments {
     let answer = await this.#ajax(SEARCH_DIARIES, body);
     if (query.page && query.page > 1) answer = await this.#ajax(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`);
     return typeof answer.data === "string" ? parseDoctors(answer.data) : { summary: said(answer), doctors: [] };
+  }
+
+  async #searchSmile(query: SmileSearch): Promise<{ summary: string; pages: number; clinics: Array<SmileClinic & { link?: string }> }> {
+    const form = parseSpecializations(await this.#page(SMILE));
+    const wanted = text(query.service);
+    const service = form.items.find((s) => s.code === wanted || s.name === wanted);
+    if (!service) throw new AppointmentError(`Unknown Clalit Smile service "${wanted}". Offered to this member: ${form.items.map((s) => s.name).join(", ") || "none"}.`);
+    const body = new URLSearchParams({
+      SelectedSpecializationCode: service.code,
+      SelectedCityName: query.city ?? form.defaultCity,
+      IsShowClinicsFromAreaCity: "1",
+    });
+    const first = await this.#ajax(SEARCH_SMILE, body);
+    const pages = Math.max(1, ...[...String(first.data).matchAll(/SmileClinic\/Paging\?pageNumber=(\d+)/g)].map((m) => Number(m[1])));
+    const answer = query.page && query.page > 1 ? await this.#ajax(`/Zimunet/SmileClinic/Paging?pageNumber=${Math.trunc(query.page)}`) : first;
+    if (typeof answer.data !== "string") return { summary: said(answer), pages, clinics: [] };
+    const { summary, doctors } = parseDoctors(answer.data);
+    return { summary, pages, clinics: doctors.map(({ doctor: _, profession: __, ...clinic }) => clinic) };
   }
 
   /** A portal-issued link, kept only when it stays on the portal and its path is the one expected. */

@@ -7,11 +7,13 @@ describe("book_appointment confirmation", () => {
   process.env.CLALIT_ALLOW_BOOKING = "1";
   process.env.CLALIT_ALLOW_PHARMACY = "1";
   const calls: boolean[] = [];
+  let sent: unknown;
   setClientSource(async () =>
     ({
       appointments: {
-        book: async (_member: unknown, _target: unknown, _request: unknown, execute: boolean) => {
+        book: async (_member: unknown, target: unknown, request: unknown, execute: boolean) => {
           calls.push(execute);
+          sent = { target, request };
           return { done: execute, summary: "s" };
         },
         cancel: async (_member: unknown, _selector: unknown, execute: boolean) => {
@@ -56,6 +58,12 @@ describe("book_appointment confirmation", () => {
     process.env.CLALIT_ALLOW_PHARMACY = "1";
     expect(appointmentTools().find((t) => t.name === "book_appointment")?.annotations?.destructiveHint).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  test("a Clalit Smile booking names its service and clinic, and may name the provider", async () => {
+    await expect(book({ kind: "smile", service: "Hygienist" })).rejects.toThrow(/needs service and clinic/);
+    await book({ kind: "smile", service: "Hygienist", clinic: "Smile South", doctor: "Provider A" });
+    expect(sent).toEqual({ target: { kind: "smile", service: "Hygienist", clinic: "Smile South" }, request: { date: "21.12.2026", time: "17:10", doctor: "Provider A" } });
   });
 
   test("a code is refused after ten minutes", async () => {

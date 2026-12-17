@@ -22,7 +22,8 @@
 | Family members the account can act for | — | `list_family_members`; `member` on every tool | `familyMembers()`, `asMember(member, fn)` |
 | Upcoming appointments (appointments application) | — | `list_appointments` | `appointments.list(member)` |
 | Specialist professions, doctor search | — | `list_specializations`, `search_doctors` | `appointments.specializations()`, `.searchDoctors()` |
-| Free slots (family or pediatric clinic, or one specialist) | — | `find_appointment_slots` | `appointments.slots()` |
+| Clalit Smile (dental): services, clinic search | — | `list_smile_services`, `search_smile_clinics` | `appointments.smileServices()`, `.searchSmileClinics()` |
+| Free slots (family or pediatric clinic, one specialist, or one Clalit Smile clinic) | — | `find_appointment_slots` | `appointments.slots()` |
 | **Book / cancel an appointment** (preview, then confirmation code; specialist booking not yet verified against the live portal) | — | `book_appointment`, `cancel_appointment` | `appointments.book()`, `.cancel()` |
 | Pharmacies that take booked visits, a pharmacy's free times, upcoming pharmacy visits | — | `search_pharmacies`, `find_pharmacy_slots`, `list_pharmacy_visits` | `pharmacy.search()`, `.slots()`, `.list()` |
 | **Book / cancel a pharmacy visit** (preview, then confirmation code) | — | `book_pharmacy_visit`, `cancel_pharmacy_visit` | `pharmacy.book()`, `.cancel()` |
@@ -86,7 +87,7 @@ One grid per page, all in Clalit Online's grid markup (`table.ClalitGridTable`, 
 | Billing reports (`BillingReport/SearchReport.aspx`, `Billing/ReportingPage.aspx`), genetic tests | Out — pages mapped, no reader yet |
 | Hospital visit detail pages | Out — rows keep their `links`; not read (the one account mapped had no visits) |
 | Requests to the clinic (`ClinicAltor.aspx`), pharmacy stock | Out — write-oriented or separate applications |
-| Appointments: reschedule in place, nurse, blood test, flu vaccine, waiting lists | Out — book and cancel cover a family doctor, a pediatrician, specialists and pharmacy visits only |
+| Appointments: reschedule in place, nurse, blood test, flu vaccine, waiting lists | Out — book and cancel cover a family doctor, a pediatrician, specialists, Clalit Smile (dental) and pharmacy visits only |
 | Medicine-to-door, pharmacy consultation | Out |
 
 ## Explicitly out of scope
