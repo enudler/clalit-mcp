@@ -11,11 +11,14 @@ export const MEMBER_PROPERTY = {
 } as const;
 
 const target = {
-  kind: z.enum(["family", "specialist"]).describe("family: the member's own family or pediatric clinic. specialist: one doctor found with search_doctors."),
+  kind: z
+    .enum(["family", "specialist", "smile"])
+    .describe("family: the member's own family or pediatric clinic. specialist: one doctor found with search_doctors. smile: one Clalit Smile (dental) clinic found with search_smile_clinics."),
   specialization: z.string().optional().describe("specialist only: a name or code from list_specializations."),
-  doctor: z.string().optional().describe("specialist: the doctor's name from search_doctors (required). family: only when several doctors have a slot at the same time."),
-  clinic: z.string().optional().describe("specialist only: the clinic name, when the doctor works at several."),
-  city: z.string().optional().describe("specialist only: the city searched. Defaults to the member's home city."),
+  service: z.string().optional().describe("smile only: a name or code from list_smile_services (required)."),
+  doctor: z.string().optional().describe("specialist: the doctor's name from search_doctors (required). family, smile: only when several have a slot at the same time."),
+  clinic: z.string().optional().describe("specialist: the clinic name, when the doctor works at several. smile: the clinic's name, exactly as search_smile_clinics lists it (required)."),
+  city: z.string().optional().describe("specialist, smile: the city searched. Defaults to the member's home city."),
 };
 const memberField = { member: z.string().optional() };
 const date = z.string().regex(/^\d{1,2}\.\d{1,2}\.\d{4}$/, "dd.MM.yyyy");
@@ -29,6 +32,7 @@ const searchSchema = z.object({
   nearby: z.boolean().optional(),
   page: z.number().int().min(1).optional(),
 });
+const smileSearchSchema = z.object({ ...memberField, service: z.string(), city: z.string().optional(), page: z.number().int().min(1).optional() });
 const slotsSchema = z.object({ ...memberField, ...target, date: date.optional() });
 const bookSchema = z.object({
   ...memberField,
@@ -52,6 +56,10 @@ const pharmacyOf = (args: { pharmacy: string; city?: string | undefined }) => ({
 
 function slotTarget(args: z.infer<typeof slotsSchema>): SlotTarget {
   if (args.kind === "family") return { kind: "family" };
+  if (args.kind === "smile") {
+    if (!args.service || !args.clinic) throw new Error("Clalit Smile needs service and clinic, as list_smile_services and search_smile_clinics list them.");
+    return { kind: "smile", service: args.service, clinic: args.clinic, ...(args.city ? { city: args.city } : {}) };
+  }
   if (!args.specialization || !args.doctor) throw new Error("A specialist needs specialization and doctor, as search_doctors lists them.");
   return {
     kind: "specialist",
@@ -102,8 +110,9 @@ async function twoStep(
 }
 
 const targetProperties = {
-  kind: { type: "string", enum: ["family", "specialist"], description: target.kind.description },
+  kind: { type: "string", enum: ["family", "specialist", "smile"], description: target.kind.description },
   specialization: { type: "string", description: target.specialization.description },
+  service: { type: "string", description: target.service.description },
   doctor: { type: "string", description: target.doctor.description },
   clinic: { type: "string", description: target.clinic.description },
   city: { type: "string", description: target.city.description },
@@ -161,9 +170,28 @@ const ALL_TOOLS: Tool[] = [
     },
   },
   {
+    name: "list_smile_services",
+    description: "The Clalit Smile (dental) services the member can book online (name and code), for search_smile_clinics. They differ by member.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "search_smile_clinics",
+    description:
+      "Clalit Smile (dental) clinics in the area of a city that take one service, nearest first: clinic, address, distance, phone and next free date. One page of results (the summary gives the total, `pages` the page count). The portal refuses when the member already holds a visit of that kind.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        service: { type: "string", description: "A name or code from list_smile_services." },
+        city: { type: "string", description: "City, in Hebrew. Defaults to the member's home city." },
+        page: { type: "number", description: "Results page, from 1." },
+      },
+      required: ["service"],
+    },
+  },
+  {
     name: "find_appointment_slots",
     description:
-      "Free appointment slots. kind=family: the member's family or pediatric clinic. kind=specialist: one doctor from search_doctors. Without a date, the first day with free slots; with one, that day. Also lists the days with free slots in that month.",
+      "Free appointment slots. kind=family: the member's family or pediatric clinic. kind=specialist: one doctor from search_doctors. kind=smile: one dental clinic from search_smile_clinics. Without a date, the first day with free slots; with one, that day. Also lists the days with free slots in that month.",
     inputSchema: {
       type: "object",
       properties: { ...targetProperties, date: { type: "string", description: "dd.MM.yyyy" } },
@@ -266,6 +294,12 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
       const { member: _, ...query } = searchSchema.parse(raw);
       return { data: await appointments.searchDoctors(member, query) };
     }
+    case "list_smile_services":
+      return { data: await appointments.smileServices(member) };
+    case "search_smile_clinics": {
+      const { member: _, ...query } = smileSearchSchema.parse(raw);
+      return { data: await appointments.searchSmileClinics(member, query) };
+    }
     case "find_appointment_slots": {
       const args = slotsSchema.parse(raw);
       return { data: await appointments.slots(member, slotTarget(args), args.date) };
@@ -275,7 +309,7 @@ export async function callAppointmentTool(name: string, raw: Record<string, unkn
       const request = {
         date: args.date,
         time: args.time,
-        ...(args.kind === "family" && args.doctor ? { doctor: args.doctor } : {}),
+        ...(args.kind !== "specialist" && args.doctor ? { doctor: args.doctor } : {}),
         ...(args.visitType ? { visitType: args.visitType } : {}),
       };
       return twoStep(name, args, (execute, shown) => appointments.book(member, slotTarget(args), request, execute, shown));

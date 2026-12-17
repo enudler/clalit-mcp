@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ClalitAppointments } from "../src/appointments.js";
+import { ClalitAppointments, parseVisits } from "../src/appointments.js";
 import { PORTAL_ORIGIN } from "../src/constants.js";
 import { decodeRecordRef, encodeRecordRef } from "../src/records/index.js";
 import { FamilyScope } from "../src/family.js";
@@ -103,6 +103,10 @@ describe("appointments", () => {
   const booking = { date: "21.12.2026", time: "17:10" };
   const appointments = (p: ReturnType<typeof portal>) => new ClalitAppointments(p.transport, new FamilyScope(p.transport));
   const creates = (p: ReturnType<typeof portal>) => p.requests.filter((r) => /\/(Create|Cancel)/.test(r));
+
+  test("an empty list, which the portal sends as one row holding a message, has no visits", () => {
+    expect(parseVisits(`<div id="futureVisitsSection"><ul><li class="visit"><span class="noVisitsMessage">none</span></li></ul></div>`)).toEqual([]);
+  });
 
   test("a preview sends no booking request", async () => {
     const p = portal();

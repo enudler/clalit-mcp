@@ -9,7 +9,7 @@ metadata:
 
 # Clalit Health (clalit-mcp)
 
-Read the user's Clalit e-services records, and those of linked family members (`--member <first name>` on the CLI, `member` on the MCP tools). Unofficial. The MCP server can also find, book and cancel appointments and, where the host turned them on, pharmacy visits (a booked time at a pharmacy, not a medicine order); a booking or a cancellation is previewed first and confirmed by the user before it is sent.
+Read the user's Clalit e-services records, and those of linked family members (`--member <first name>` on the CLI, `member` on the MCP tools). Unofficial. The MCP server can also find, book and cancel appointments (family, specialists, Clalit Smile dental) and, where the host turned them on, pharmacy visits (a booked time at a pharmacy, not a medicine order); a booking or a cancellation is previewed first and confirmed by the user before it is sent.
 
 Use the CLI when you can run shell commands on the **user's machine** with a normal residential network. Clalit sits behind Imperva; datacenter and cloud agent hosts usually get Error 16 and cannot log in.
 
