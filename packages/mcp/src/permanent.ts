@@ -92,6 +92,8 @@ export class PermanentSignIn {
       const cred = await this.#load();
       if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
       // Another server process may have rolled or forgotten it meanwhile: only replace what was read.
+      // ponytail: if two processes refresh at once and B2C refuses the rolled-away token, the loser can clear
+      // the file just before the winner saves; a cross-process file lock if that ever shows up.
       const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
       try {
         const next = await this.#b2c.refresh(cred);

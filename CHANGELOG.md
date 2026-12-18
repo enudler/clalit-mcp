@@ -2,8 +2,8 @@
 
 ## 2026-12-18
 
-- **Sign-in page** (MCP): after the CAPTCHA + SMS sign-in, the page asks how to stay signed in: **Temporary**, with a length from 1 hour to "as long as Clalit allows" and the end time shown as you pick, or **Permanent**. Mobile-friendly, light and dark, no script. Every sign-in page (the ID, CAPTCHA and SMS steps too) now shares one look.
-- **Permanent sign-in**: the Clalit app's own sign-in (Azure AD B2C). The app username, password and ID, then one SMS code, register this computer as a trusted device, and the server then refreshes its token headlessly, with no CAPTCHA and no SMS. The password is never saved; `b2c.json` (0600) keeps a device key and no ID. Checked against the live service. The tools still read through the website session, so when Clalit ends it you sign in again; reading through the app's gateway is the next step ([docs/AUTH.md](docs/AUTH.md#permanent-sign-in-azure-ad-b2c)).
+- **Sign-in page** (MCP): after the CAPTCHA + SMS sign-in, the page asks how to stay signed in: **Temporary**, with a length from 1 hour to "as long as Clalit allows" and the end time shown as you pick, or **Permanent**. Mobile-friendly, light and dark, no script. Every sign-in page (the ID, CAPTCHA and SMS steps too) now shares one look. A length picked on the page counts in every running server, not only the one that served it.
+- **Permanent sign-in**: the Clalit app's own sign-in (Azure AD B2C). The app username, password and ID, then one SMS code, register this computer as a trusted device, and the server then refreshes its token headlessly, with no CAPTCHA and no SMS. The password is never saved; `b2c.json` (0600) keeps a device key and no ID. The B2C calls were checked against the live service; setup through the page has not run live yet. The tools still read through the website session, so when Clalit ends it you sign in again; reading through the app's gateway is the next step ([docs/AUTH.md](docs/AUTH.md#permanent-sign-in-azure-ad-b2c)).
 - **Transport**: the B2C host is reached only by a B2C request, with no cookies; the pharmacy-booking switch cannot reach it.
 
 ## 2026-12-17

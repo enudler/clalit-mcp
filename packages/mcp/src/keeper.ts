@@ -236,7 +236,8 @@ export class SessionKeeper {
   }
 
   async #pastEndNow(): Promise<boolean> {
-    if (this.#loadEndsAt) this.setEndsAt(await this.#loadEndsAt());
+    // A file that can't be read keeps the last known end: the keep-alive loop must never throw.
+    if (this.#loadEndsAt) this.setEndsAt(await this.#loadEndsAt().catch(() => this.#endsAt));
     return this.#endsAt !== undefined && this.#now() >= this.#endsAt;
   }
 

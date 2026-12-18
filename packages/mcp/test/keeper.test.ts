@@ -143,6 +143,21 @@ describe("SessionKeeper", () => {
     expect(keeper.status()).toMatchObject({ state: "expired", lastError: LENGTH_ENDED });
   });
 
+  test("an end time that can't be read keeps the last known one", async () => {
+    let broken = false;
+    const keeper = new SessionKeeper({
+      store: fakeStore(session),
+      open: async () => fakeClient(),
+      loadEndsAt: async () => (broken ? Promise.reject(new SyntaxError("bad json")) : 5000),
+      now: () => 1000,
+      log: () => undefined,
+    });
+    await keeper.reload();
+    broken = true;
+    await expect(keeper.tick()).resolves.toBeUndefined();
+    expect(keeper.status()).toMatchObject({ state: "signed_in", endsAt: new Date(5000).toISOString() });
+  });
+
   test("a tool call after the length ran out signs out instead of using Clalit", async () => {
     let now = 0;
     const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => fakeClient(), now: () => now, log: () => undefined });

@@ -128,8 +128,9 @@ only in `b2c.json` (0600), which holds no ID or password.
 
 While the MCP server runs, it looks at the device token every 30 minutes, on its own timer
 (not the keep-alive's), and rolls it once it is 12 hours old. When Clalit refuses the device (revoked, or
-the token expired), it deletes `b2c.json`, so the page offers the setup again. Whether B2C still refreshes from an expired token
-(the server off for a day) is untested. The tools still read through the WebForms session, so a trusted device does
+the token expired), it deletes `b2c.json`, so the page offers the setup again. Whether B2C still refreshes from
+an expired token is untested: if it refuses, a day with the server off (a laptop asleep) un-trusts this computer
+and setting it up again costs another SMS. The tools still read through the WebForms session, so a trusted device does
 not yet spare a new CAPTCHA + SMS when Clalit ends that session; reading through the app's data gateway instead
 is the next step. Choosing **Temporary** on the page deletes `b2c.json` from this computer only: the
 registration stays on the Clalit account. Sign out keeps it.
