@@ -153,7 +153,7 @@ export class ClalitB2C {
     }
     const code = body.error ?? "b2c_error";
     const desc = body.error_description ?? "";
-    // Key and claim names only, never values.
+    // Key and claim names, and B2C's own error text: never a value that was sent or a token.
     if (process.env.CLALIT_B2C_DEBUG) {
       const ok = `${Object.keys(body).join(",")} | claims: ${Object.keys(claimsOf(body.access_token)).join(",")}`;
       console.error("[b2c debug]", policy, res.status, res.ok ? ok : `${code} ${desc.slice(0, 400)}`);

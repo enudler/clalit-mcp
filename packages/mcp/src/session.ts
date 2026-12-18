@@ -212,7 +212,8 @@ export class SessionManager {
       // From a stale page: a sign-in started while signed in could never be reached.
       if (this.keeper.status().state !== "signed_in") this.#login.start();
     } else if (path === "/keep") {
-      const length = SESSION_LENGTHS[form.get("length") ?? ""];
+      const key = form.get("length") ?? "";
+      const length = Object.hasOwn(SESSION_LENGTHS, key) ? SESSION_LENGTHS[key] : undefined;
       if (!length) {
         page(res, 400, messagePage("Unknown length", "Reload the page and pick one of the lengths offered."));
         return;
