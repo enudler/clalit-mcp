@@ -57,20 +57,21 @@ describe("b2c refresh (the always-on hot path)", () => {
 });
 
 describe("b2c one-time sign-in", () => {
-  test("login sends ID as username + clalit_user_id, bare-guid scope, and always a glassbox id", async () => {
+  test("login sends the app username (not the ID), the ID as clalit_user_id, bare-guid scope, and a glassbox id", async () => {
     const { b2c, seen } = stub(() => json({ access_token: "header.eyJzdWIiOiJTVUIifQ.sig", expires_in: 3600 }));
-    const session = await b2c.login("123456782", "pw");
+    const session = await b2c.login("123456782", "my-app-user", "pw");
     expect(seen.url).toContain("B2C_1A_Clalit_ROPC_Login_PlainText");
     expect(seen.body?.get("clalit_user_id")).toBe("123456782");
-    expect(seen.body?.get("username")).toBe("123456782");
+    expect(seen.body?.get("username")).toBe("my-app-user");
+    expect(seen.body?.get("password")).toBe("pw");
     expect(seen.body?.get("scope")).toBe(B2C_CLIENT_ID);
     expect(seen.body?.get("clalit_glassbox_id")).toBeTruthy();
     expect(session.sub).toBe("SUB"); // decoded from the access token's JWT payload
   });
 
   test("bad username/password (REST ReturnCode) means sign in again", async () => {
-    const { b2c } = stub(() => json({ error: "invalid_request", error_description: "AADB2C90075: ... 'REST-CredentialsValidation' ... Code=ReturnCode2;Description=InvalidOrEmptyRequest" }, 400));
-    await expect(b2c.login("id", "pw")).rejects.toBeInstanceOf(ReauthenticationRequired);
+    const { b2c } = stub(() => json({ error: "invalid_request", error_description: "AADB2C90075: ... 'REST-CredentialsValidation' ... Code=ReturnCode5;Description=InvalidUserNameOrPassword" }, 400));
+    await expect(b2c.login("id", "user", "pw")).rejects.toBeInstanceOf(ReauthenticationRequired);
   });
 
   test("sendOtp uses the dummy username/password and carries the session", async () => {
@@ -82,11 +83,12 @@ describe("b2c one-time sign-in", () => {
     expect(next.userIdentifier).toBe("uid-9");
   });
 
-  test("registerBio uses the real credentials + device fields and keeps the register id B2C issues", async () => {
+  test("registerBio uses the app username + real password + device fields and keeps the register id B2C issues", async () => {
     const { b2c, seen } = stub(() => json({ access_token: "AT2", clalit_register_id: "REG" }));
-    const cred = await b2c.registerBio("123456782", "pw", SESSION);
+    const cred = await b2c.registerBio("123456782", "my-app-user", "pw", SESSION);
     expect(seen.url).toContain("B2C_1A_Clalit_ROPC_BIO_Register_PlainText");
-    expect(seen.body?.get("username")).toBe("123456782");
+    expect(seen.body?.get("clalit_user_id")).toBe("123456782");
+    expect(seen.body?.get("username")).toBe("my-app-user");
     expect(seen.body?.get("password")).toBe("pw");
     expect(seen.body?.get("clalit_device_id")).toBe(cred.deviceId);
     expect(seen.body?.get("clalit_register_date")).toBeTruthy();
@@ -96,7 +98,7 @@ describe("b2c one-time sign-in", () => {
 
   test("registration that returns no register id is an error", async () => {
     const { b2c } = stub(() => json({ access_token: "AT2" }));
-    await expect(b2c.registerBio("id", "pw", SESSION)).rejects.toBeInstanceOf(AuthenticationError);
+    await expect(b2c.registerBio("id", "user", "pw", SESSION)).rejects.toBeInstanceOf(AuthenticationError);
   });
 });
 

@@ -150,12 +150,17 @@ export class ClalitB2C {
 
   // --- one-time sign-in (needs a human for the SMS OTP) ---
 
-  /** Step 1: Israeli ID + password. Burns no SMS. Returns the session the next steps carry. */
-  async login(id: string, password: string): Promise<B2CSession> {
+  /**
+   * Step 1: the app USERNAME (not the ת.ז.) + password; the ID rides along as `clalit_user_id`.
+   * The decompiled builder maps `userCode`→`username` and `userId`→`clalit_user_id` as distinct values,
+   * and the owner signs into the app with a chosen username — so `username` must be that, not the ID.
+   * Burns no SMS. Returns the session the next steps carry.
+   */
+  async login(id: string, username: string, password: string): Promise<B2CSession> {
     const glassboxId = randomUUID();
     const body = await this.#token(B2C_POLICIES.login, glassboxId, {
       clalit_user_id: id,
-      username: id,
+      username,
       password,
       grant_type: "password",
     });
@@ -189,11 +194,11 @@ export class ClalitB2C {
    * Step 4: register this device so later runs refresh headlessly. Uses the real ID + password again
    * plus the generated device fields; B2C returns a `clalit_register_id`. Returns the stored credential.
    */
-  async registerBio(id: string, password: string, session: B2CSession): Promise<B2CCredential> {
+  async registerBio(id: string, username: string, password: string, session: B2CSession): Promise<B2CCredential> {
     const cred = newDeviceCredential(id);
     const body = await this.#token(B2C_POLICIES.bioRegister, cred.glassboxId, {
       clalit_user_id: id,
-      username: id,
+      username,
       password,
       grant_type: "password",
       clalit_bio_type: cred.bioType,
@@ -229,6 +234,7 @@ export class ClalitB2C {
     // REST credential check reporting the credentials invalid (what a revoked/expired device returns).
     const code = body.error ?? "b2c_error";
     const desc = body.error_description ?? "";
+    if (process.env.CLALIT_B2C_DEBUG) console.error("[b2c debug]", policy.split("/")[0], res.status, code, desc.slice(0, 400));
     const aad = /AADB2C\d+/.exec(desc)?.[0];
     const credsRejected = /REST-CredentialsValidation/.test(desc) && /(invalid|ReturnCode)/i.test(desc);
     if (code === "invalid_grant" || aad === "AADB2C90225" || credsRejected) {
