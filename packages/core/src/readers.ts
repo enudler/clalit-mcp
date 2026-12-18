@@ -399,6 +399,7 @@ export class ClalitReaders {
     this.transport.assertNotIdleExpired();
     const source = documentSource(sourceId);
     if (!source) throw new ParseError("UNKNOWN_SOURCE", "Unknown document source.");
+    assertPortalDates(options);
     const listUrl = PORTAL_ORIGIN + source.path;
     const page = await readText(await this.transport.request(listUrl));
     const search = source.search;
@@ -486,6 +487,7 @@ export class ClalitReaders {
     this.transport.assertNotIdleExpired();
     const source = recordSource(sourceId);
     if (!source) throw new ParseError("UNKNOWN_SOURCE", "Unknown record source.");
+    assertPortalDates(options);
     if (source.kind === "referrals" || source.id === REFERRALS_SOURCE_ID) return this.#listReferrals(options);
     if (source.kind === "api") {
       const res = await this.transport.request(PORTAL_ORIGIN + source.api!, {
@@ -792,6 +794,13 @@ function yearBeforePortalDate(to: string): string {
   const ms = parsePortalDate(to) ?? Date.now();
   const d = new Date(ms);
   return formatPortalDate(Date.UTC(d.getUTCFullYear() - 1, d.getUTCMonth(), d.getUTCDate()));
+}
+
+/** The range splitting needs dates it can read: another format would quietly stop at the portal's first 10 rows. */
+function assertPortalDates(options: { fromDate?: string | undefined; toDate?: string | undefined }): void {
+  for (const value of [options.fromDate, options.toDate]) {
+    if (value !== undefined && parsePortalDate(value) === undefined) throw new ParseError("INVALID_DATE", "Dates are dd.MM.yyyy, for example 05.03.2025.");
+  }
 }
 
 function parsePortalDate(value: string): number | undefined {

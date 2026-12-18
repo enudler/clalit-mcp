@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { request } from "node:http";
+import { describe, expect, test, vi } from "vitest";
 import {
   CAPTCHA_CHECK_TIMEOUT_MS,
   captchaPage,
@@ -7,6 +8,7 @@ import {
   HTTP_LOGIN_TTL_MS,
   idPage,
   otpPage,
+  runLoginHttp,
   takeOrWait,
   waitForAnswer,
   waitingPage,
@@ -82,3 +84,31 @@ describe("http-login helpers", () => {
   });
 });
 
+
+describe("http-login page", () => {
+  const send = (port: number, host: string, method = "GET", body = "") =>
+    new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, method, path: "/", headers: { host, "content-type": "application/x-www-form-urlencoded" } }, (res) => {
+        let text = "";
+        res.on("data", (c) => (text += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, text }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+
+  test("answers only loopback host names, and a form with the wrong token does not end the sign-in", async () => {
+    let port = 0;
+    const done = runLoginHttp({ open: false, skipLock: true, ttlMs: 1500, onListening: (p) => (port = p) });
+    await vi.waitFor(() => expect(port).toBeGreaterThan(0));
+
+    expect((await send(port, `rebound.example.com:${port}`)).status).toBe(421);
+    // A captcha step, not an ID: if the token check ever went, this must still not start a real sign-in.
+    expect((await send(port, `127.0.0.1:${port}`, "POST", "csrf=wrong&step=captcha&captcha=x")).status).toBe(303);
+    const page = await send(port, `localhost:${port}`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('name="id"');
+
+    expect(await done).toBe(1);
+  });
+});

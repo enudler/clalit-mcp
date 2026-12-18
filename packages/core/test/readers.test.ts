@@ -433,6 +433,14 @@ describe("ClalitReaders listDocuments", () => {
     expect(searches[0]).toEqual(["01.01.2012", "31.12.2026"]);
   });
 
+  test("a date in another format is refused before any search, not cut to one page", async () => {
+    const { transport, searches } = portal(["01.02.2025"]);
+    const readers = new ClalitReaders(transport);
+    await expect(readers.listDocuments("visit_summaries", { fromDate: "2020-01-01" })).rejects.toThrow(/dd\.MM\.yyyy/);
+    await expect(readers.listRecords("imaging_hospitals", { toDate: "1/2/2025" })).rejects.toThrow(/dd\.MM\.yyyy/);
+    expect(searches).toEqual([]);
+  });
+
   test("fewer rows than a page: one search", async () => {
     const { transport, searches } = portal(["01.02.2025", "03.04.2025"]);
     const rows = await new ClalitReaders(transport).listDocuments("visit_summaries", { toDate: "31.12.2026" });

@@ -30,7 +30,7 @@ describe("MCP over HTTP", () => {
 
   test("serves only POST /mcp", async () => {
     expect(await post("/other", `Bearer ${token}`)).toBe(404);
-    expect((await fetch(`${url}/mcp`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
+    expect((await fetch(`${url}/mcp`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(405);
   });
 
   test("refuses to start with a short token", () => {

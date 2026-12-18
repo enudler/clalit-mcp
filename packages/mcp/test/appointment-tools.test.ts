@@ -86,6 +86,13 @@ describe("book_appointment confirmation", () => {
     expect(calls).toEqual([false, false, false, true]);
   });
 
+  test("a code previewed for one family member books nothing for another", async () => {
+    const { confirmation } = await book();
+    await expect(book({ confirmation, member: "Other" })).rejects.toThrow(/different arguments/);
+    await expect(book({ confirmation, member: undefined })).rejects.toThrow(/unknown/);
+    expect(calls).toEqual([false]);
+  });
+
   test("a made-up code books nothing", async () => {
     await expect(book({ confirmation: "0000000000000000" })).rejects.toThrow();
     expect(calls).toEqual([]);

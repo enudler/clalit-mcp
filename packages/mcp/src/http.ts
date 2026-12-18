@@ -15,7 +15,9 @@ export function mcpHandler(token: string, session: SessionManager): RequestListe
   const expected = Buffer.from(`Bearer ${token}`);
   return async (req, res) => {
     const given = Buffer.from(req.headers.authorization ?? "");
-    if (req.url !== "/mcp" || req.method !== "POST") return void res.writeHead(404).end();
+    if (req.url !== "/mcp") return void res.writeHead(404).end();
+    // Streamable HTTP: 405 is how a server says it offers no SSE stream on GET.
+    if (req.method !== "POST") return void res.writeHead(405, { allow: "POST" }).end();
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return void res.writeHead(401).end();
     const server = createSessionServer(session);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ReauthenticationRequired } from "@clalit/core";
+import { isLoopbackHost } from "@clalit/cli/http-login";
 import { redirectSeeOther } from "@clalit/cli/page";
 import { clearSession, loadB2C, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
 import { SessionKeeper, SignInRequired, type KeeperStatus } from "./keeper.js";
@@ -290,11 +291,9 @@ const FRONT_POSTS = new Set(["/sign-in", "/sign-out", "/keep", "/permanent"]);
 
 /** Only the hosts the link names: a page another site rebinds to 127.0.0.1 gets nothing. */
 export function hostAllowed(hostHeader: string | undefined, fixedUrl: string | undefined): boolean {
-  const host = (hostHeader ?? "").toLowerCase();
   // Behind a reverse proxy the page may listen on every interface, where a loopback name proves nothing.
-  if (fixedUrl) return host === new URL(fixedUrl).host.toLowerCase();
-  const name = host.replace(/:\d+$/, "");
-  return name === "localhost" || name === "127.0.0.1" || name === "[::1]";
+  if (fixedUrl) return (hostHeader ?? "").toLowerCase() === new URL(fixedUrl).host.toLowerCase();
+  return isLoopbackHost(hostHeader);
 }
 
 function page(res: ServerResponse, status: number, html: string): void {

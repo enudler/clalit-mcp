@@ -165,6 +165,12 @@ export function waitingPage(title: string, body: string, refreshSeconds = 2): st
   );
 }
 
+/** Only loopback names: a page another site rebinds to 127.0.0.1 gets nothing. */
+export function isLoopbackHost(hostHeader: string | undefined): boolean {
+  const name = (hostHeader ?? "").toLowerCase().replace(/:\d+$/, "");
+  return name === "localhost" || name === "127.0.0.1" || name === "[::1]";
+}
+
 function sendHtml(res: ServerResponse, status: number, html: string, extra: Record<string, string> = {}): void {
   res.writeHead(status, { ...PAGE_HEADERS, ...extra });
   res.end(html);
@@ -492,6 +498,11 @@ async function runLoginHttpUnlocked(options: RunLoginHttpOptions = {}): Promise<
   const server = createServer((req, res) => {
     void (async () => {
       try {
+        if (!isLoopbackHost(req.headers.host)) {
+          res.writeHead(421, { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" });
+          res.end("Open the sign-in link exactly as it was given.\n");
+          return;
+        }
         const host = req.headers.host ?? `${LOCAL_HOST}`;
         const url = new URL(req.url ?? "/", `http://${host}`);
         const method = req.method ?? "GET";
@@ -534,9 +545,8 @@ async function runLoginHttpUnlocked(options: RunLoginHttpOptions = {}): Promise<
           return;
         }
         const fields = new URLSearchParams(body);
+        // Ignored, not fatal: a stale tab or another site's form must not end the sign-in in progress.
         if (fields.get("csrf") !== csrf) {
-          lastError = "This sign-in form expired (CSRF mismatch). Start login again.";
-          phase = "failed";
           redirectSeeOther(res);
           return;
         }
