@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { B2CCredential } from "@clalit/core";
+import { ReauthenticationRequired, type B2CCredential } from "@clalit/core";
 import { CodeExpired, PermanentSignIn } from "../src/permanent.js";
 
 const SESSION = { accessToken: "AT", sub: "S" };
@@ -100,6 +100,16 @@ describe("permanent sign-in upkeep", () => {
       await permanent.refresh();
       expect(stored()?.accessToken === "AT3").toBe(rolled);
     }
+  });
+
+  test("a device Clalit refuses is dropped; a passing outage keeps it", async () => {
+    const revoked = setup({ saved: cred(token(13 * HOUR)), refresh: async () => Promise.reject(new ReauthenticationRequired(400)) });
+    await expect(revoked.permanent.refresh()).rejects.toBeInstanceOf(ReauthenticationRequired);
+    expect(revoked.stored()).toBeUndefined();
+
+    const outage = setup({ saved: cred(token(13 * HOUR)), refresh: async () => Promise.reject(new Error("fetch failed")) });
+    await expect(outage.permanent.refresh()).rejects.toThrow("fetch failed");
+    expect(outage.stored()).toBeDefined();
   });
 
   test("forgetting while a refresh is in flight leaves no device behind", async () => {

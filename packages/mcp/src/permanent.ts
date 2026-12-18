@@ -1,4 +1,4 @@
-import { ClalitB2C, ClalitTransport, tokenIssuedAt, type B2CCredential, type B2CSession } from "@clalit/core";
+import { ClalitB2C, ClalitTransport, ReauthenticationRequired, tokenIssuedAt, type B2CCredential, type B2CSession } from "@clalit/core";
 import { clearB2C, loadB2C, saveB2C } from "@clalit/cli/store";
 
 /** How long a sent SMS code can be confirmed before the setup starts over. */
@@ -79,11 +79,17 @@ export class PermanentSignIn {
     });
   }
 
+  /** A device Clalit refuses (revoked, or its token expired) is dropped, so the page offers setup again. */
   refresh(): Promise<void> {
     return this.#serial(async () => {
       const cred = await this.#load();
       if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
-      await this.#save(await this.#b2c.refresh(cred));
+      try {
+        await this.#save(await this.#b2c.refresh(cred));
+      } catch (err) {
+        if (err instanceof ReauthenticationRequired) await this.#clear();
+        throw err;
+      }
     });
   }
 
