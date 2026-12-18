@@ -47,7 +47,7 @@ For a second person, run a second copy with its own `CLALIT_CONFIG_DIR`, its own
 
 ## Built-in HTTP mode (container)
 
-`clalit-mcp mcp --http` serves the same tools without a stdio proxy. `Dockerfile` and `compose.yaml` run it; `.env.example` lists the settings. No image is published: the compose file builds one.
+`clalit-mcp mcp --http` serves the same tools without a stdio proxy. `Dockerfile` and `compose.yaml` run it; `.env.example` lists the settings. Each push to `main` that passes CI publishes `ghcr.io/enudler/clalit-mcp:latest`; the example compose file builds from source.
 
 ```
 gateway or MCP client ──Bearer token──► http://clalit-mcp:3000/mcp   (private Docker network, no published port)
