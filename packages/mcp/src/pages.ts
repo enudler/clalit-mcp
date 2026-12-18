@@ -99,13 +99,6 @@ export function signInPage(status: KeeperStatus, csrf: string): string {
   );
 }
 
-export interface KeepChoice {
-  /** Offer permanent sign-in (CLALIT_B2C=1). */
-  offerPermanent: boolean;
-  /** Set when this computer is a trusted device: when it was registered. */
-  trustedSince?: string | undefined;
-}
-
 function temporaryOption(csrf: string, permanent: boolean, now: number): string {
   const untils = Object.entries(SESSION_LENGTHS)
     .map(([value, [, ms]]) => `<span class="u-${value}">${value === "max" ? "Until Clalit ends it" : `Until ${escapeHtml(untilLabel(now + ms, now))}`}</span>`)
@@ -138,9 +131,9 @@ function permanentOption(trustedSince: string | undefined): string {
 </section>`;
 }
 
-/** Signed in: how to stay signed in, temporary or permanent. */
-export function statusPage(status: KeeperStatus, csrf: string, keep: KeepChoice, now = Date.now()): string {
-  const permanent = keep.trustedSince !== undefined;
+/** Signed in: how to stay signed in, temporary or permanent. `trustedSince` is set once this computer is a trusted device. */
+export function statusPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined, now = Date.now()): string {
+  const permanent = trustedSince !== undefined;
   const ends = !permanent && status.endsAt ? when(status.endsAt) : "when Clalit ends it";
   return layout(
     "Clalit MCP",
@@ -148,7 +141,7 @@ export function statusPage(status: KeeperStatus, csrf: string, keep: KeepChoice,
 <h1>How should I keep you signed in?</h1>
 <p class="lede">While you're signed in, your assistant can read your Clalit records through this computer.</p>
 ${temporaryOption(csrf, permanent, now)}
-${keep.offerPermanent ? permanentOption(keep.trustedSince) : ""}
+${permanentOption(trustedSince)}
 ${status.lastError ? `<p class="err">Last keep-alive error: ${escapeHtml(status.lastError)}</p>` : ""}
 <footer><p>Ends ${escapeHtml(ends)}. Last checked ${escapeHtml(when(status.lastCheckedAt))}.</p>
 <form method="post" action="sign-out">${csrfField(csrf)}<button type="submit" class="quiet">Sign out</button></form></footer>`,
