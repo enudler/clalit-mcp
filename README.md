@@ -88,7 +88,7 @@ Agent skill (for agents that run shell commands): `npx skills add enudler/clalit
 
 ### Hosted (Docker)
 
-`Dockerfile` and `compose.yaml` run `clalit-mcp mcp --http`. No image is published; compose builds one. The example stack expects Traefik and an external Docker network `proxy-network`, and publishes no port.
+`Dockerfile` and `compose.yaml` run `clalit-mcp mcp --http`. Each push to `main` that passes CI publishes `ghcr.io/enudler/clalit-mcp:latest`; the example compose builds from source instead. The example stack expects Traefik and an external Docker network `proxy-network`, and publishes no port.
 
 ```sh
 cp .env.example .env    # then set the values below
