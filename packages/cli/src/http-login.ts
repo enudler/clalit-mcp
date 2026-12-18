@@ -47,8 +47,6 @@ export const PAGE_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
 };
 
-export { escapeHtml };
-
 // Only what the shared style lacks: the CAPTCHA image and the failure details.
 const CSS = `
 .why{border:1px solid var(--err);border-radius:10px;padding:.5rem .75rem;margin:0 0 1rem}
@@ -58,7 +56,7 @@ ul.dumps{margin:.25rem 0 1rem;padding-inline-start:1.25rem;font-size:.85rem}
 img.captcha{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin:.5rem 0;background:#fff}`;
 
 function layout(title: string, body: string, refreshSeconds?: number): string {
-  return pageLayout(title, body, { css: CSS, script: LOCK_SCRIPT, ...(refreshSeconds ? { refreshSeconds } : {}) });
+  return pageLayout(title, body, { css: CSS, script: LOCK_SCRIPT, refreshSeconds });
 }
 
 export function idPage(csrf: string, error?: string, presetId?: string): string {

@@ -22,7 +22,7 @@ test("b2c credential round-trips and is written 0600", async () => {
   expect(await loadB2C()).toEqual(CRED);
 });
 
-test("an older file loads without its extra fields (such as the ID); one missing the register id does not load", async () => {
+test("extra fields are dropped on load; a file missing the register id does not load", async () => {
   await saveB2C({ ...CRED, username: "123456789", bioType: "2" } as never);
   expect(await loadB2C()).toEqual(CRED);
   await saveB2C({ ...CRED, registerId: "" });

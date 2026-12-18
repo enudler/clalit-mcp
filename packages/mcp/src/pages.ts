@@ -79,7 +79,6 @@ const LENGTH_RADIOS = Object.entries(SESSION_LENGTHS)
   .map(([value, [label]]) => `<label><input type="radio" name="length" value="${value}"${value === DEFAULT_SESSION_LENGTH ? " checked" : ""}/>${escapeHtml(label)}</label>`)
   .join("");
 
-// The tools still read through the website session; a trusted device does not replace it yet.
 const LIMIT = "For now your assistant still reads through the website session, so when Clalit ends it you sign in again with the CAPTCHA and an SMS code.";
 
 /** Before a sign-in. How long it lasts is asked once it worked. */
@@ -97,13 +96,6 @@ export function signInPage(status: KeeperStatus, csrf: string): string {
 <p class="lede">${escapeHtml(why)} Signing in takes your ID, a CAPTCHA and an SMS code. Then you choose how long to stay signed in.</p>
 <form method="post" action="sign-in">${csrfField(csrf)}<button type="submit">Sign in</button></form>`,
   );
-}
-
-export interface KeepChoice {
-  /** Offer permanent sign-in (CLALIT_B2C=1). */
-  offerPermanent: boolean;
-  /** Set when this computer is a trusted device: when it was registered. */
-  trustedSince?: string | undefined;
 }
 
 function temporaryOption(csrf: string, permanent: boolean, now: number): string {
@@ -138,9 +130,10 @@ function permanentOption(trustedSince: string | undefined): string {
 </section>`;
 }
 
-/** Signed in: how to stay signed in, temporary or permanent. */
-export function statusPage(status: KeeperStatus, csrf: string, keep: KeepChoice, now = Date.now()): string {
-  const permanent = keep.trustedSince !== undefined;
+/** Signed in: how to stay signed in, temporary or permanent. `trustedSince` is set once this computer is a trusted device. */
+export function statusPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined): string {
+  const now = Date.now();
+  const permanent = trustedSince !== undefined;
   const ends = !permanent && status.endsAt ? when(status.endsAt) : "when Clalit ends it";
   return layout(
     "Clalit MCP",
@@ -148,7 +141,7 @@ export function statusPage(status: KeeperStatus, csrf: string, keep: KeepChoice,
 <h1>How should I keep you signed in?</h1>
 <p class="lede">While you're signed in, your assistant can read your Clalit records through this computer.</p>
 ${temporaryOption(csrf, permanent, now)}
-${keep.offerPermanent ? permanentOption(keep.trustedSince) : ""}
+${permanentOption(trustedSince)}
 ${status.lastError ? `<p class="err">Last keep-alive error: ${escapeHtml(status.lastError)}</p>` : ""}
 <footer><p>Ends ${escapeHtml(ends)}. Last checked ${escapeHtml(when(status.lastCheckedAt))}.</p>
 <form method="post" action="sign-out">${csrfField(csrf)}<button type="submit" class="quiet">Sign out</button></form></footer>`,

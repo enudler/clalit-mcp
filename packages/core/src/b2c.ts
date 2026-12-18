@@ -161,9 +161,9 @@ export class ClalitB2C {
     if (res.ok) return body;
     // The REST credential step reports every refusal (bad password, wrong code, revoked device) the same way;
     // only ReturnCode-1 (TechnicalError) is not about what was sent.
-    const credsRejected = desc.includes("REST-CredentialsValidation") && !desc.includes("ReturnCode-1;");
+    const technical = desc.includes("ReturnCode-1;");
     const aad = /AADB2C\d+/.exec(desc)?.[0];
-    if (code === "invalid_grant" || aad === "AADB2C90225" || credsRejected) {
+    if (!technical && (code === "invalid_grant" || aad === "AADB2C90225" || desc.includes("REST-CredentialsValidation"))) {
       throw new ReauthenticationRequired(res.status);
     }
     throw new AuthenticationError("B2C_SIGN_IN_FAILED", res.status, `B2C refused the request (${aad ?? code}).`);

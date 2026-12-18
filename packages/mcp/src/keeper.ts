@@ -40,6 +40,8 @@ export interface KeeperOptions {
   /** Between checks that a signed-in page still opens. */
   checkMs?: number;
   open?: (session: ClalitSession) => Promise<ClalitClient>;
+  /** The chosen end time as saved, re-read before deciding it passed: another process may have changed it. */
+  loadEndsAt?: () => Promise<number | undefined>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -62,6 +64,7 @@ export class SessionKeeper {
   readonly #keepAliveMs: number;
   readonly #checkMs: number;
   readonly #open: (session: ClalitSession) => Promise<ClalitClient>;
+  readonly #loadEndsAt: (() => Promise<number | undefined>) | undefined;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
   #client: ClalitClient | undefined;
@@ -80,6 +83,7 @@ export class SessionKeeper {
     this.#keepAliveMs = options.keepAliveMs ?? DEFAULT_KEEP_ALIVE_MS;
     this.#checkMs = options.checkMs ?? DEFAULT_CHECK_MS;
     this.#open = options.open ?? connect;
+    this.#loadEndsAt = options.loadEndsAt;
     this.#now = options.now ?? Date.now;
     this.#log = options.log ?? ((line) => console.error(`[keeper] ${line}`));
   }
@@ -119,7 +123,7 @@ export class SessionKeeper {
         this.#set({ ...this.#ends(), state: this.#status.state === "expired" ? "expired" : "signed_out" });
         return;
       }
-      if (this.#pastEnd()) {
+      if (await this.#pastEndNow()) {
         this.#client = undefined;
         await this.#lost(new Error(LENGTH_ENDED));
         return;
@@ -170,7 +174,7 @@ export class SessionKeeper {
     await this.#serial(async () => {
       const client = this.#client;
       if (!client) return;
-      if (this.#pastEnd()) {
+      if (await this.#pastEndNow()) {
         await this.#lost(new Error(LENGTH_ENDED));
         return;
       }
@@ -204,7 +208,7 @@ export class SessionKeeper {
   async use<T>(fn: (client: ClalitClient) => Promise<T>): Promise<T> {
     // Another process (a second client, or the CLI) may have signed in since.
     if (!this.#client) await this.reload();
-    if (this.#client && this.#pastEnd()) await this.#serial(() => this.#lost(new Error(LENGTH_ENDED)));
+    if (this.#client && (await this.#pastEndNow())) await this.#serial(() => this.#lost(new Error(LENGTH_ENDED)));
     const client = this.#client;
     if (!client) throw new SignInRequired(this.signInHint);
     try {
@@ -231,7 +235,9 @@ export class SessionKeeper {
     });
   }
 
-  #pastEnd(): boolean {
+  async #pastEndNow(): Promise<boolean> {
+    // A file that can't be read keeps the last known end: the keep-alive loop must never throw.
+    if (this.#loadEndsAt) this.setEndsAt(await this.#loadEndsAt().catch(() => this.#endsAt));
     return this.#endsAt !== undefined && this.#now() >= this.#endsAt;
   }
 

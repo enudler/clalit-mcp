@@ -40,7 +40,7 @@ export class PermanentSignIn {
   readonly #now: () => number;
   #pending: Pending | undefined;
   #sending: Promise<void> | undefined;
-  /** Bumped by cancel and forget, so a send already under way keeps no password. */
+  /** Bumped whenever a setup ends, so neither a send under way nor an old expiry timer touches the next one. */
   #epoch = 0;
   #chain: Promise<unknown> = Promise.resolve();
 
@@ -62,7 +62,9 @@ export class PermanentSignIn {
 
   sendCode(id: string, username: string, password: string): Promise<void> {
     if (this.#pending) return Promise.resolve();
-    this.#sending ??= this.#send(id, username, password).finally(() => {
+    const epoch = this.#epoch;
+    // Queued behind a registration under way, so it finds the device and sends no second SMS.
+    this.#sending ??= this.#serial(() => this.#send(epoch, id, username, password)).finally(() => {
       this.#sending = undefined;
     });
     return this.#sending;
@@ -72,9 +74,14 @@ export class PermanentSignIn {
   confirm(code: string): Promise<void> {
     return this.#serial(async () => {
       const pending = this.#pending;
+      const epoch = this.#epoch;
       if (!pending) throw new CodeExpired("The SMS code expired.");
-      await this.#b2c.verifyOtp(pending.session, code);
-      this.#pending = undefined;
+      // Cancelled, timed out or turned off while Clalit checked the code: this setup is over either way.
+      await this.#b2c.verifyOtp(pending.session, code).catch((err: unknown) => {
+        throw epoch === this.#epoch ? err : new CodeExpired("The SMS code expired.");
+      });
+      if (epoch !== this.#epoch) throw new CodeExpired("The SMS code expired.");
+      this.cancel();
       await this.#save(await this.#b2c.registerBio(pending.id, pending.username, pending.password));
     });
   }
@@ -84,10 +91,15 @@ export class PermanentSignIn {
     return this.#serial(async () => {
       const cred = await this.#load();
       if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
+      // Another server process may have rolled or forgotten it meanwhile: only replace what was read.
+      // ponytail: if two processes refresh at once and B2C refuses the rolled-away token, the loser can clear
+      // the file just before the winner saves; a cross-process file lock if that ever shows up.
+      const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
       try {
-        await this.#save(await this.#b2c.refresh(cred));
+        const next = await this.#b2c.refresh(cred);
+        if (await unchanged()) await this.#save(next);
       } catch (err) {
-        if (err instanceof ReauthenticationRequired) await this.#clear();
+        if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
         throw err;
       }
     });
@@ -104,18 +116,16 @@ export class PermanentSignIn {
     this.#epoch++;
   }
 
-  async #send(id: string, username: string, password: string): Promise<void> {
-    const epoch = this.#epoch;
+  async #send(epoch: number, id: string, username: string, password: string): Promise<void> {
     if (await this.#load()) return;
     // Login first: a wrong password fails here, before an SMS is sent.
     await this.#b2c.login(id, username, password);
     const session = await this.#b2c.sendOtp(id);
     if (epoch !== this.#epoch) return;
-    const pending = { id, username, password, session };
-    this.#pending = pending;
-    // The password must not outlive the setup when nobody comes back to the page.
+    this.#pending = { id, username, password, session };
+    // The password must not outlive the setup when nobody comes back to the page. The timer holds only the epoch.
     setTimeout(() => {
-      if (this.#pending === pending) this.#pending = undefined;
+      if (this.#epoch === epoch) this.cancel();
     }, CODE_TTL_MS).unref();
   }
 
