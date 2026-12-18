@@ -293,7 +293,7 @@ export async function writeLoginHopDump(opts: {
       ...(opts.reason ? { reason: opts.reason } : {}),
       ...(opts.why ? { why: opts.why } : {}),
       hops: opts.hops.map((h) => ({
-        url: h.url,
+        url: urlPathOnly(h.url) ?? "",
         status: h.status,
         ...(h.contentType ? { contentType: h.contentType } : {}),
         ...(h.locationPath ? { locationPath: h.locationPath } : {}),

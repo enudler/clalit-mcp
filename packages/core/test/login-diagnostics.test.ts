@@ -394,7 +394,7 @@ describe("dump files", () => {
     const hopsPath = await writeLoginHopDump({
       hops: [
         {
-          url: OTP_URL,
+          url: `${OTP_URL}?ReturnUrl=SECRET`,
           status: 200,
           setCookieNames: [],
           jarCookieNames: ["HasOTP"],
@@ -417,7 +417,7 @@ describe("dump files", () => {
       reason: "labs_login_redirect",
       why: { why: "otp_redisplayed_with_error" },
       pageKinds: ["otp"],
-      hops: [{ pageKind: "otp", contentType: "text/html" }],
+      hops: [{ url: "/OnlineWeb/General/OTPSMSVerification.aspx", pageKind: "otp", contentType: "text/html" }],
       relatedDumps: [redisplayPath],
     });
     for (const f of readdirSync(dir)) {

@@ -1,6 +1,6 @@
 ---
 name: clalit-mcp
-description: Reads the user's Clalit Health Services records and those of linked family members (lab results, prescriptions, lab orders). Use when the user mentions Clalit, כללית, their Israeli health-fund records, blood tests, lab results, or asks an agent to look at those records. Asks the user for their תעודת זהות, the portal CAPTCHA, and the SMS OTP code.
+description: Reads the user's Clalit Health Services records and those of linked family members (lab results, prescriptions, lab orders). Use when the user mentions Clalit, כללית, their Israeli health-fund records, blood tests, lab results, or asks an agent to look at those records. The user types their תעודת זהות, the portal CAPTCHA and the SMS code on a local sign-in page, never in the chat.
 license: MIT
 compatibility: Shell and internet, on the user's own residential machine. Use the clalit-mcp CLI from a git checkout (not npm).
 metadata:
@@ -40,7 +40,7 @@ npx tsx packages/cli/src/main.ts login
 
 Session cookies are stored at `~/.config/clalit-mcp/session.json` (mode `0600`). Never commit or paste that file.
 
-ID, CAPTCHA, and OTP may appear in the conversation when the user provides them — that is how interactive login works.
+Never ask for the ID, the CAPTCHA or the SMS code in the chat, and never pass the ID on the command line (`login --id`): the user types them on that page.
 
 ## Reads (after login)
 

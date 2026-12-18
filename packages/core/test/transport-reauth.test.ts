@@ -4,7 +4,7 @@ import { PATHS, PORTAL_ORIGIN } from "../src/constants.js";
 import { ReauthenticationRequired } from "../src/errors.js";
 import { ClalitReaders } from "../src/readers.js";
 import type { ClalitSession } from "../src/session.js";
-import { ClalitTransport } from "../src/transport.js";
+import { ClalitTransport, readBytes } from "../src/transport.js";
 
 const OBJECT_MOVED = `<html><head><title>Object moved</title></head><body>
 <h2>Object moved to <a href="/OnlineWeb/General/Login.aspx?ReturnUrl=%2fOnlineWeb%2fServices%2fLabs%2fLabsTestList.aspx">here</a>.</h2>
@@ -135,5 +135,23 @@ describe("checkSession", () => {
       new Response(OBJECT_MOVED, { status: 302, headers: { "content-type": "text/html", location: `${PATHS.login}?ReturnUrl=x` } });
     const client = await connect(saved, { fetch: fetchMock });
     await expect(client.checkSession()).rejects.toBeInstanceOf(ReauthenticationRequired);
+  });
+});
+
+describe("ClalitTransport timeout", () => {
+  test("a body that stops arriving after the headers times out instead of hanging", async () => {
+    const fetchMock: typeof fetch = async (_input, init) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("%PDF-1.4"));
+            init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/pdf" } },
+      );
+    const transport = new ClalitTransport({ fetch: fetchMock, minGapMs: 0, timeoutMs: 50 });
+    const response = await transport.request(PORTAL_ORIGIN + "/OnlineWeb/x.pdf");
+    await expect(readBytes(response)).rejects.toMatchObject({ code: "TIMEOUT" });
   });
 });

@@ -303,7 +303,9 @@ export class ClalitTransport {
       if (!headers.has("accept-language")) headers.set("accept-language", "he-IL,he;q=0.9,en;q=0.8");
 
       const controller = new AbortController();
+      // Not cleared once the headers arrive: callers read the body afterwards, and a stalled one would hold every later call.
       const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
+      timer.unref?.();
       try {
         const response = await this.#fetch(absolute, {
           ...init,
@@ -359,13 +361,9 @@ export class ClalitTransport {
 
         return response;
       } catch (err) {
-        if (err instanceof ClalitError) throw err;
-        if (err instanceof Error && err.name === "AbortError") {
-          throw new UpstreamError("TIMEOUT");
-        }
-        throw new UpstreamError("NETWORK_ERROR");
-      } finally {
         clearTimeout(timer);
+        if (err instanceof ClalitError) throw err;
+        throw fetchError(err);
       }
     };
 
@@ -411,14 +409,26 @@ export class ClalitTransport {
   }
 }
 
+function fetchError(err: unknown): UpstreamError {
+  return new UpstreamError(err instanceof Error && err.name === "AbortError" ? "TIMEOUT" : "NETWORK_ERROR");
+}
+
+async function readBody(response: Response): Promise<ArrayBuffer> {
+  try {
+    return await response.arrayBuffer();
+  } catch (err) {
+    throw fetchError(err);
+  }
+}
+
 export async function readText(response: Response, maxBytes = 2_000_000): Promise<string> {
-  const buf = Buffer.from(await response.arrayBuffer());
+  const buf = Buffer.from(await readBody(response));
   if (buf.byteLength > maxBytes) throw new UpstreamError("RESPONSE_TOO_LARGE");
   return buf.toString("utf8");
 }
 
 export async function readBytes(response: Response, maxBytes = 15_000_000): Promise<Uint8Array> {
-  const buf = new Uint8Array(await response.arrayBuffer());
+  const buf = new Uint8Array(await readBody(response));
   if (buf.byteLength > maxBytes) throw new UpstreamError("RESPONSE_TOO_LARGE");
   return buf;
 }

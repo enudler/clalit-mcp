@@ -1,6 +1,6 @@
 # MCP
 
-`npx tsx packages/cli/src/main.ts mcp` runs the stdio server. Client setup is in the [README](../README.md#mcp).
+`npx tsx packages/cli/src/main.ts mcp` runs the stdio server. Client setup is in the [README](../README.md#install).
 
 ## Tools
 
