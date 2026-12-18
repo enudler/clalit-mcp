@@ -31,7 +31,14 @@ function setup(opts: { saved?: B2CCredential; refresh?: () => Promise<B2CCredent
     },
     now: () => 0,
   });
-  return { permanent, b2c, stored: () => stored };
+  return {
+    permanent,
+    b2c,
+    stored: () => stored,
+    put: (c: B2CCredential | undefined) => {
+      stored = c;
+    },
+  };
 }
 
 afterEach(() => {
@@ -74,6 +81,34 @@ describe("permanent sign-in setup", () => {
     permanent.cancel();
     sent();
     await sending;
+    expect(permanent.awaitingCode).toBe(false);
+  });
+
+  test("cancelling while Clalit checks the code registers nothing", async () => {
+    const { permanent, b2c, stored } = setup();
+    let checked!: () => void;
+    b2c.verifyOtp.mockImplementationOnce(() => new Promise<void>((r) => (checked = r)));
+    await permanent.sendCode("123456789", "user", "pw");
+    const confirming = permanent.confirm("123456");
+    await vi.waitFor(() => expect(checked).toBeTypeOf("function"));
+    permanent.cancel();
+    checked();
+    await expect(confirming).rejects.toBeInstanceOf(CodeExpired);
+    expect(b2c.registerBio).not.toHaveBeenCalled();
+    expect(stored()).toBeUndefined();
+  });
+
+  test("a send from another tab during registration sends no second SMS", async () => {
+    const { permanent, b2c } = setup();
+    let registered!: () => void;
+    b2c.registerBio.mockImplementationOnce(() => new Promise((r) => (registered = () => r(cred()))));
+    await permanent.sendCode("123456789", "user", "pw");
+    const confirming = permanent.confirm("123456");
+    await vi.waitFor(() => expect(registered).toBeTypeOf("function"));
+    const sending = permanent.sendCode("123456789", "user", "pw");
+    registered();
+    await Promise.all([confirming, sending]);
+    expect(b2c.sendOtp).toHaveBeenCalledTimes(1);
     expect(permanent.awaitingCode).toBe(false);
   });
 
@@ -121,6 +156,18 @@ describe("permanent sign-in upkeep", () => {
     const outage = setup({ saved: cred(token(13 * HOUR)), refresh: async () => Promise.reject(new Error("fetch failed")) });
     await expect(outage.permanent.refresh()).rejects.toThrow("fetch failed");
     expect(outage.stored()).toBeDefined();
+  });
+
+  test("a refresh does not bring back a device another server process forgot", async () => {
+    const s = setup({
+      saved: cred(token(13 * HOUR)),
+      refresh: async () => {
+        s.put(undefined);
+        return cred("AT3");
+      },
+    });
+    await s.permanent.refresh();
+    expect(s.stored()).toBeUndefined();
   });
 
   test("forgetting while a refresh is in flight leaves no device behind", async () => {

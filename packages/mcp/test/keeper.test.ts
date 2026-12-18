@@ -128,6 +128,21 @@ describe("SessionKeeper", () => {
     expect(client.refreshSession).toHaveBeenCalledTimes(1);
   });
 
+  test("a length chosen in another process counts, longer or shorter", async () => {
+    let now = 0;
+    let saved: number | undefined = 1000;
+    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => fakeClient(), loadEndsAt: async () => saved, now: () => now, log: () => undefined });
+    await keeper.reload();
+    saved = 5000;
+    now = 2000;
+    await keeper.tick();
+    expect(keeper.status()).toMatchObject({ state: "signed_in", endsAt: new Date(5000).toISOString() });
+    saved = 2500;
+    now = 3000;
+    await keeper.tick();
+    expect(keeper.status()).toMatchObject({ state: "expired", lastError: LENGTH_ENDED });
+  });
+
   test("a tool call after the length ran out signs out instead of using Clalit", async () => {
     let now = 0;
     const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => fakeClient(), now: () => now, log: () => undefined });

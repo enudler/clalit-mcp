@@ -21,8 +21,8 @@ function stub(answer: () => Response) {
 }
 
 const json = (obj: unknown, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
-const restRefusal = (returnCode: string) =>
-  json({ error: "invalid_request", error_description: `AADB2C90075: The claims exchange 'REST-CredentialsValidation' ... Reason 'Code=${returnCode};Description=x'.` }, 400);
+const restRefusal = (returnCode: string, error = "invalid_request") =>
+  json({ error, error_description: `AADB2C90075: The claims exchange 'REST-CredentialsValidation' ... Reason 'Code=${returnCode};Description=x'.` }, 400);
 
 describe("b2c refresh (the headless path)", () => {
   test("replays the device credential with the app's dummy username/password and rolls the access token", async () => {
@@ -44,11 +44,13 @@ describe("b2c refresh (the headless path)", () => {
     await expect(b2c.refresh(CRED)).rejects.toBeInstanceOf(ReauthenticationRequired);
   });
 
-  test("Clalit's technical error is not taken for refused credentials", async () => {
-    const { b2c } = stub(() => restRefusal("ReturnCode-1"));
-    const err = await b2c.refresh(CRED).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(AuthenticationError);
-    expect(err).not.toBeInstanceOf(ReauthenticationRequired);
+  test("Clalit's technical error is not taken for refused credentials, whatever the error code", async () => {
+    for (const error of ["invalid_request", "invalid_grant"]) {
+      const { b2c } = stub(() => restRefusal("ReturnCode-1", error));
+      const err = await b2c.refresh(CRED).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AuthenticationError);
+      expect(err).not.toBeInstanceOf(ReauthenticationRequired);
+    }
   });
 
   test("a refresh missing the token is a parse error, not a silent empty credential", async () => {

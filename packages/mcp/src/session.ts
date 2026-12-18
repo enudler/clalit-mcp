@@ -20,7 +20,7 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ReauthenticationRequired } from "@clalit/core";
 import { redirectSeeOther } from "@clalit/cli/page";
-import { clearSession, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
+import { clearSession, loadB2C, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
 import { SessionKeeper, SignInRequired, type KeeperStatus } from "./keeper.js";
 import { LoginPage } from "./login-page.js";
 import { CodeExpired, PermanentSignIn } from "./permanent.js";
@@ -48,6 +48,7 @@ export interface SessionStatus extends KeeperStatus {
 export class SessionManager {
   readonly keeper = new SessionKeeper({
     store: { load: loadSession, save: saveSession, clear: clearSession },
+    loadEndsAt,
   });
   readonly #csrf = randomBytes(16).toString("hex");
   readonly #host = process.env.CLALIT_LOGIN_HOST || "127.0.0.1";
@@ -68,7 +69,6 @@ export class SessionManager {
 
   /** Picks up a saved session and starts the keep-alive loop. */
   async start(): Promise<void> {
-    this.keeper.setEndsAt(await loadEndsAt());
     await this.keeper.start();
     // Its own timer, not the keep-alive's: a slow Clalit B2C call must not hold up tool calls.
     const refresh = () => void this.#permanent.refresh().catch((err: unknown) => log(`permanent sign-in refresh failed: ${err instanceof Error ? err.message : String(err)}`));
@@ -107,8 +107,6 @@ export class SessionManager {
 
   /** The signed-in client, or an error that carries the sign-in link. */
   async client() {
-    // A sign-in in another process wrote its own end time beside the session.
-    if (this.keeper.status().state !== "signed_in") this.keeper.setEndsAt(await loadEndsAt());
     try {
       return await this.keeper.use(async (client) => client);
     } catch (err) {
@@ -260,9 +258,6 @@ export class SessionManager {
     if (step === "confirm") {
       try {
         await this.#permanent.confirm(form.get("code")?.trim() ?? "");
-        await this.#keepFor(SESSION_LENGTHS.max![1]);
-        log("permanent sign-in: this computer is registered");
-        redirectSeeOther(res, "./");
       } catch (err) {
         log(`permanent sign-in: confirming failed (${err instanceof Error ? err.constructor.name : "error"})`);
         if (err instanceof CodeExpired) {
@@ -274,7 +269,11 @@ export class SessionManager {
         } else {
           page(res, 200, permanentPage(this.#csrf, "The code was accepted, but registering this computer failed. Start again."));
         }
+        return;
       }
+      log("permanent sign-in: this computer is registered");
+      await this.#keepFor(SESSION_LENGTHS.max![1]);
+      redirectSeeOther(res, "./");
       return;
     }
     redirectSeeOther(res, "./");
@@ -325,11 +324,15 @@ async function loadEndsAt(): Promise<number | undefined> {
   );
   if (typeof saved === "number") return saved;
   const session = await loadSession();
-  return session ? Date.parse(session.authenticatedAt) + SESSION_LENGTHS[DEFAULT_SESSION_LENGTH]![1] : undefined;
+  if (!session) return undefined;
+  // A session from the CLI: a trusted device keeps it as long as Clalit allows, as the page does.
+  const length = (await loadB2C()) ? "max" : DEFAULT_SESSION_LENGTH;
+  return Date.parse(session.authenticatedAt) + SESSION_LENGTHS[length]![1];
 }
 
 async function saveEndsAt(endsAt: number): Promise<void> {
   const path = limitPath();
-  await writeFile(`${path}.tmp`, JSON.stringify({ endsAt }), { mode: 0o600 });
-  await rename(`${path}.tmp`, path);
+  const tmp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, JSON.stringify({ endsAt }), { mode: 0o600 });
+  await rename(tmp, path);
 }

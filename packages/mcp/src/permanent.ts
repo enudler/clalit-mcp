@@ -62,7 +62,9 @@ export class PermanentSignIn {
 
   sendCode(id: string, username: string, password: string): Promise<void> {
     if (this.#pending) return Promise.resolve();
-    this.#sending ??= this.#send(id, username, password).finally(() => {
+    const epoch = this.#epoch;
+    // Queued behind a registration under way, so it finds the device and sends no second SMS.
+    this.#sending ??= this.#serial(() => this.#send(epoch, id, username, password)).finally(() => {
       this.#sending = undefined;
     });
     return this.#sending;
@@ -72,8 +74,13 @@ export class PermanentSignIn {
   confirm(code: string): Promise<void> {
     return this.#serial(async () => {
       const pending = this.#pending;
+      const epoch = this.#epoch;
       if (!pending) throw new CodeExpired("The SMS code expired.");
-      await this.#b2c.verifyOtp(pending.session, code);
+      // Cancelled, timed out or turned off while Clalit checked the code: this setup is over either way.
+      await this.#b2c.verifyOtp(pending.session, code).catch((err: unknown) => {
+        throw epoch === this.#epoch ? err : new CodeExpired("The SMS code expired.");
+      });
+      if (epoch !== this.#epoch) throw new CodeExpired("The SMS code expired.");
       this.cancel();
       await this.#save(await this.#b2c.registerBio(pending.id, pending.username, pending.password));
     });
@@ -84,10 +91,13 @@ export class PermanentSignIn {
     return this.#serial(async () => {
       const cred = await this.#load();
       if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
+      // Another server process may have rolled or forgotten it meanwhile: only replace what was read.
+      const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
       try {
-        await this.#save(await this.#b2c.refresh(cred));
+        const next = await this.#b2c.refresh(cred);
+        if (await unchanged()) await this.#save(next);
       } catch (err) {
-        if (err instanceof ReauthenticationRequired) await this.#clear();
+        if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
         throw err;
       }
     });
@@ -104,8 +114,7 @@ export class PermanentSignIn {
     this.#epoch++;
   }
 
-  async #send(id: string, username: string, password: string): Promise<void> {
-    const epoch = this.#epoch;
+  async #send(epoch: number, id: string, username: string, password: string): Promise<void> {
     if (await this.#load()) return;
     // Login first: a wrong password fails here, before an SMS is sent.
     await this.#b2c.login(id, username, password);
