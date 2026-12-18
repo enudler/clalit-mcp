@@ -81,39 +81,35 @@ const LENGTH_RADIOS = Object.entries(SESSION_LENGTHS)
 
 const LIMIT = "For now your assistant still reads through the website session, so when Clalit ends it you sign in again with the CAPTCHA and an SMS code.";
 
-/** Before a sign-in. How long it lasts is asked once it worked. */
-export function signInPage(status: KeeperStatus, csrf: string): string {
-  let why = "Nobody is signed in to Clalit yet.";
-  if (status.state === "expired") {
-    why =
-      status.lastError === LENGTH_ENDED
-        ? `The sign-in you chose ended at ${when(status.endedAt)}.`
-        : `Clalit ended the session at ${when(status.endedAt)}.`;
-  }
-  return layout(
-    "Sign in to Clalit",
-    `<h1>Sign in to Clalit</h1>
-<p class="lede">${escapeHtml(why)} Signing in takes your ID, a CAPTCHA and an SMS code. Then you choose how long to stay signed in.</p>
-<form method="post" action="sign-in">${csrfField(csrf)}<button type="submit">Sign in</button></form>`,
-  );
+function endedReason(status: KeeperStatus): string {
+  if (status.state !== "expired") return "";
+  return status.lastError === LENGTH_ENDED
+    ? `The sign-in you chose ended at ${when(status.endedAt)}.`
+    : `Clalit ended the session at ${when(status.endedAt)}.`;
 }
 
-function temporaryOption(csrf: string, permanent: boolean, now: number): string {
+function temporaryOption(csrf: string, now: number, state: "sign-in" | "current" | "switch"): string {
   const untils = Object.entries(SESSION_LENGTHS)
     .map(([value, [, ms]]) => `<span class="u-${value}">${value === "max" ? "Until Clalit ends it" : `Until ${escapeHtml(untilLabel(now + ms, now))}`}</span>`)
     .join("");
-  return `<section class="option${permanent ? "" : " current"}" aria-labelledby="opt-temp">
-<div class="head">${CLOCK}<h2 id="opt-temp">Temporary</h2>${permanent ? "" : '<span class="tag">Current</span>'}</div>
-<p class="text">Ends on its own. After that, sign in again with the CAPTCHA and an SMS code.${permanent ? " Switching to it turns off permanent sign-in." : ""}</p>
-<form method="post" action="keep">${csrfField(csrf)}
+  const text = {
+    "sign-in": "Your ID, a CAPTCHA and an SMS code. Ends at the time you pick; then you sign in again.",
+    current: "Ends on its own. After that, sign in again with the CAPTCHA and an SMS code.",
+    switch: "Ends on its own. After that, sign in again with the CAPTCHA and an SMS code. Switching to it turns off permanent sign-in.",
+  }[state];
+  const button = { "sign-in": "Sign in", current: "Update end time", switch: "Use temporary sign-in" }[state];
+  return `<section class="option${state === "current" ? " current" : ""}" aria-labelledby="opt-temp">
+<div class="head">${CLOCK}<h2 id="opt-temp">Temporary</h2>${state === "current" ? '<span class="tag">Current</span>' : ""}</div>
+<p class="text">${text}</p>
+<form method="post" action="${state === "sign-in" ? "sign-in" : "keep"}">${csrfField(csrf)}
 <fieldset class="lengths"><legend>Stay signed in for</legend>${LENGTH_RADIOS}</fieldset>
 <p class="until" aria-live="polite">${untils}</p>
-<button type="submit">${permanent ? "Use temporary sign-in" : "Update end time"}</button>
+<button type="submit">${button}</button>
 </form>
 </section>`;
 }
 
-function permanentOption(trustedSince: string | undefined): string {
+function permanentOption(trustedSince: string | undefined, signedIn: boolean): string {
   if (trustedSince !== undefined) {
     return `<section class="option current" aria-labelledby="opt-perm">
 <div class="head">${KEY}<h2 id="opt-perm">Permanent</h2><span class="tag">Current</span></div>
@@ -121,16 +117,39 @@ function permanentOption(trustedSince: string | undefined): string {
 <p class="note">${LIMIT}</p>
 </section>`;
   }
+  const needs = signedIn
+    ? "You'll need your Clalit app username and password, your ID number and one SMS code."
+    : "You'll need your Clalit app username and password, your ID number, a CAPTCHA and two SMS codes: one for the app, one for the website.";
   return `<section class="option" aria-labelledby="opt-perm">
 <div class="head">${KEY}<h2 id="opt-perm">Permanent</h2></div>
 <p class="text">Registers this computer as a trusted device with Clalit, the way the Clalit app remembers your phone. Your session is kept for as long as Clalit allows.</p>
 <p class="note">${LIMIT}</p>
-<p class="text">You'll need your Clalit app username and password, your ID number and one SMS code.</p>
+<p class="text">${needs}</p>
 <a class="button" href="permanent">Set up permanent sign-in</a>
 </section>`;
 }
 
-/** Signed in: how to stay signed in, temporary or permanent. `trustedSince` is set once this computer is a trusted device. */
+/** Nobody signed in: how to sign in, temporary or permanent. A trusted computer only needs the website sign-in. */
+export function signInPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined): string {
+  const why = endedReason(status);
+  if (trustedSince !== undefined) {
+    return layout(
+      "Sign in to Clalit",
+      `<h1>Sign in to Clalit</h1>
+<p class="lede">${escapeHtml(why)} This computer is a trusted device, so you stay signed in for as long as Clalit allows. Sign in to the Clalit website with your ID, a CAPTCHA and an SMS code.</p>
+<form method="post" action="sign-in">${csrfField(csrf)}<button type="submit">Sign in</button></form>`,
+    );
+  }
+  return layout(
+    "Sign in to Clalit",
+    `<h1>How do you want to sign in?</h1>
+<p class="lede">${why ? `${escapeHtml(why)} ` : ""}While you're signed in, your assistant can read your Clalit records through this computer.</p>
+${temporaryOption(csrf, Date.now(), "sign-in")}
+${permanentOption(undefined, false)}`,
+  );
+}
+
+/** Signed in: how it stays signed in, and the way to change that. */
 export function statusPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined): string {
   const now = Date.now();
   const permanent = trustedSince !== undefined;
@@ -138,23 +157,25 @@ export function statusPage(status: KeeperStatus, csrf: string, trustedSince: str
   return layout(
     "Clalit MCP",
     `<p class="signed">${CHECK}Signed in to Clalit${status.signedInAt ? ` since ${escapeHtml(untilLabel(Date.parse(status.signedInAt), now))}` : ""}</p>
-<h1>How should I keep you signed in?</h1>
-<p class="lede">While you're signed in, your assistant can read your Clalit records through this computer.</p>
-${temporaryOption(csrf, permanent, now)}
-${permanentOption(trustedSince)}
+<h1>How you stay signed in</h1>
+<p class="lede">Your assistant can read your Clalit records through this computer. You can change this at any time.</p>
+${temporaryOption(csrf, now, permanent ? "switch" : "current")}
+${permanentOption(trustedSince, true)}
 ${status.lastError ? `<p class="err">Last keep-alive error: ${escapeHtml(status.lastError)}</p>` : ""}
 <footer><p>Ends ${escapeHtml(ends)}. Last checked ${escapeHtml(when(status.lastCheckedAt))}.</p>
 <form method="post" action="sign-out">${csrfField(csrf)}<button type="submit" class="quiet">Sign out</button></form></footer>`,
   );
 }
 
+const THEN_WEBSITE = " Then you sign in to the Clalit website: a CAPTCHA and one more SMS code.";
+
 /** Permanent setup, step 1: the app credentials. The password is never echoed back. */
-export function permanentPage(csrf: string, error?: string, values: { username?: string; id?: string } = {}): string {
+export function permanentPage(csrf: string, signedIn: boolean, error?: string, values: { username?: string; id?: string } = {}): string {
   return layout(
     "Set up permanent sign-in",
     `<a class="back" href="./">Back</a>
 <h1>Set up permanent sign-in</h1>
-<p class="lede">Use the username and password you sign in to the Clalit app with. Clalit then sends one SMS code to confirm it's you.</p>
+<p class="lede">Use the username and password you sign in to the Clalit app with. Clalit then sends an SMS code to confirm it's you.${signedIn ? "" : THEN_WEBSITE}</p>
 ${errorBlock(error)}
 <form method="post" action="permanent">${csrfField(csrf)}<input type="hidden" name="step" value="send"/>
 <label>App username<input name="username" autocomplete="username" required value="${escapeHtml(values.username ?? "")}"/></label>
@@ -166,16 +187,16 @@ ${errorBlock(error)}
   );
 }
 
-/** Permanent setup, step 2: the SMS code. */
-export function permanentCodePage(csrf: string, error?: string): string {
+/** Permanent setup, step 2: the app's SMS code. */
+export function permanentCodePage(csrf: string, signedIn: boolean, error?: string): string {
   return layout(
     "Enter the SMS code",
     `<h1>Enter the SMS code</h1>
-<p class="lede">Clalit sent a code to the phone on your account.</p>
+<p class="lede">Clalit sent a code to the phone on your account.${signedIn ? "" : " Next comes the website sign-in, with your ID already filled in."}</p>
 ${errorBlock(error)}
 <form method="post" action="permanent">${csrfField(csrf)}<input type="hidden" name="step" value="confirm"/>
 <label>SMS code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{4,8}" required autofocus/></label>
-<button type="submit">Confirm and register this computer</button>
+<button type="submit">${signedIn ? "Confirm and register this computer" : "Confirm and continue"}</button>
 </form>
 <form method="post" action="permanent" class="note">${csrfField(csrf)}<input type="hidden" name="step" value="cancel"/><button type="submit" class="quiet">Start over</button></form>`,
   );
