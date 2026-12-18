@@ -70,8 +70,8 @@ export class PermanentSignIn {
     return this.#sending;
   }
 
-  /** A wrong code throws and keeps the setup, so the person can retype it. */
-  confirm(code: string): Promise<void> {
+  /** Resolves to the ID it registered, for a website sign-in that may follow. A wrong code throws and keeps the setup. */
+  confirm(code: string): Promise<string> {
     return this.#serial(async () => {
       const pending = this.#pending;
       const epoch = this.#epoch;
@@ -83,6 +83,7 @@ export class PermanentSignIn {
       if (epoch !== this.#epoch) throw new CodeExpired("The SMS code expired.");
       this.cancel();
       await this.#save(await this.#b2c.registerBio(pending.id, pending.username, pending.password));
+      return pending.id;
     });
   }
 

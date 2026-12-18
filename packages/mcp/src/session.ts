@@ -59,10 +59,13 @@ export class SessionManager {
   #http: Server | undefined;
   readonly #permanent = new PermanentSignIn();
   #b2cTimer: ReturnType<typeof setInterval> | undefined;
+  /** The length picked on the sign-in page, applied once that sign-in works. */
+  #pickedLength: string | undefined;
   readonly #login = new LoginPage({
     log,
     onSignedIn: async () => {
-      const length = (await this.#permanent.registered()) ? "max" : DEFAULT_SESSION_LENGTH;
+      const length = (await this.#permanent.registered()) ? "max" : (this.#pickedLength ?? DEFAULT_SESSION_LENGTH);
+      this.#pickedLength = undefined;
       await this.#keepFor(SESSION_LENGTHS[length]![1]);
       await this.keeper.reload();
     },
@@ -188,25 +191,30 @@ export class SessionManager {
       return;
     }
     const status = this.keeper.status();
-    if (status.state !== "signed_in") {
-      page(res, 200, signInPage(status, this.#csrf));
-      return;
-    }
+    const signedIn = status.state === "signed_in";
     const trusted = await this.#permanent.registered();
     if (path === "/permanent") {
       if (trusted) redirectSeeOther(res, "./");
-      else page(res, 200, this.#permanent.awaitingCode ? permanentCodePage(this.#csrf) : permanentPage(this.#csrf));
+      else page(res, 200, this.#permanent.awaitingCode ? permanentCodePage(this.#csrf, signedIn) : permanentPage(this.#csrf, signedIn));
       return;
     }
-    page(res, 200, statusPage(status, this.#csrf, trusted?.registeredAt));
+    page(res, 200, signedIn ? statusPage(status, this.#csrf, trusted?.registeredAt) : signInPage(status, this.#csrf, trusted?.registeredAt));
   }
 
   async #post(path: string, form: URLSearchParams, res: ServerResponse): Promise<void> {
     if (path === "/sign-out") {
       await this.signOut();
     } else if (path === "/sign-in") {
+      const key = form.get("length");
+      if (key !== null && !Object.hasOwn(SESSION_LENGTHS, key)) {
+        page(res, 400, messagePage("Unknown length", "Reload the page and pick one of the lengths offered."));
+        return;
+      }
       // From a stale page: a sign-in started while signed in could never be reached.
-      if (this.keeper.status().state !== "signed_in") this.#login.start();
+      if (this.keeper.status().state !== "signed_in" && !this.#login.running) {
+        this.#pickedLength = key ?? undefined;
+        this.#login.start();
+      }
     } else if (path === "/keep") {
       const key = form.get("length") ?? "";
       const length = Object.hasOwn(SESSION_LENGTHS, key) ? SESSION_LENGTHS[key] : undefined;
@@ -223,12 +231,12 @@ export class SessionManager {
     redirectSeeOther(res, "./");
   }
 
-  /** Permanent sign-in setup. Only on top of a live sign-in: the tools still read through that session. */
+  /**
+   * Permanent sign-in setup. The tools still read through the website session, so when nobody is signed in
+   * the website sign-in follows at once, with the ID already given.
+   */
   async #permanentStep(form: URLSearchParams, res: ServerResponse): Promise<void> {
-    if (this.keeper.status().state !== "signed_in") {
-      redirectSeeOther(res, "./");
-      return;
-    }
+    const signedIn = this.keeper.status().state === "signed_in";
     const step = form.get("step");
     if (step === "cancel") {
       this.#permanent.cancel();
@@ -240,7 +248,7 @@ export class SessionManager {
       const id = form.get("id")?.trim() ?? "";
       const password = form.get("password") ?? "";
       if (!username || !password || !/^\d{5,9}$/.test(id)) {
-        page(res, 400, permanentPage(this.#csrf, "Fill in the app username, the password and the ID number (digits only).", { username, id }));
+        page(res, 400, permanentPage(this.#csrf, signedIn, "Fill in the app username, the password and the ID number (digits only).", { username, id }));
         return;
       }
       try {
@@ -252,28 +260,30 @@ export class SessionManager {
           err instanceof ReauthenticationRequired
             ? "Clalit didn't accept these details. Check the app username, the password and the ID number."
             : "Clalit couldn't send the code right now. Try again in a minute.";
-        page(res, 200, permanentPage(this.#csrf, message, { username, id }));
+        page(res, 200, permanentPage(this.#csrf, signedIn, message, { username, id }));
       }
       return;
     }
     if (step === "confirm") {
+      let id: string;
       try {
-        await this.#permanent.confirm(form.get("code")?.trim() ?? "");
+        id = await this.#permanent.confirm(form.get("code")?.trim() ?? "");
       } catch (err) {
         log(`permanent sign-in: confirming failed (${err instanceof Error ? err.constructor.name : "error"})`);
         if (err instanceof CodeExpired) {
           // A double submit: the first one registered, so this one finds no code left.
           if (await this.#permanent.registered()) redirectSeeOther(res, "./");
-          else page(res, 200, permanentPage(this.#csrf, "The code expired. Send a new one."));
+          else page(res, 200, permanentPage(this.#csrf, signedIn, "The code expired. Send a new one."));
         } else if (this.#permanent.awaitingCode) {
-          page(res, 200, permanentCodePage(this.#csrf, "Clalit didn't accept that code. Check it and try again."));
+          page(res, 200, permanentCodePage(this.#csrf, signedIn, "Clalit didn't accept that code. Check it and try again."));
         } else {
-          page(res, 200, permanentPage(this.#csrf, "The code was accepted, but registering this computer failed. Start again."));
+          page(res, 200, permanentPage(this.#csrf, signedIn, "The code was accepted, but registering this computer failed. Start again."));
         }
         return;
       }
       log("permanent sign-in: this computer is registered");
-      await this.#keepFor(SESSION_LENGTHS.max![1]);
+      if (signedIn) await this.#keepFor(SESSION_LENGTHS.max![1]);
+      else this.#login.start(id);
       redirectSeeOther(res, "./");
       return;
     }

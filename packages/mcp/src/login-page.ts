@@ -23,12 +23,14 @@ export class LoginPage {
     return this.#running !== undefined;
   }
 
-  start(): void {
+  /** With an ID, the page skips asking for it and goes straight to the CAPTCHA. */
+  start(idNumber?: string): void {
     if (this.#running) return;
     this.#log("sign-in page started");
     this.#port = undefined;
     this.#running = runLoginHttp({
       open: false,
+      ...(idNumber ? { idNumber } : {}),
       onSignedIn: this.#onSignedIn,
       onListening: (port) => {
         this.#port = port;
