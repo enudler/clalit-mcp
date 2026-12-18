@@ -6,6 +6,22 @@ export const MYVISIT_ORIGIN = "https://clalitmyvisit.clalit.co.il";
 export const MYVISIT_API_ORIGIN = "https://central.qnomy.com";
 
 /**
+ * The Clalit app's sign-in (Azure AD B2C), for permanent sign-in. Reached only by a request that sets the
+ * `b2c` flag, and cookieless like the booking hosts: B2C's cookies have no place in the portal jar.
+ */
+export const B2C_ORIGIN = "https://b2cprod-cloud.clalit.co.il";
+export const B2C_TENANT = "clalitb2cprod.onmicrosoft.com";
+export const B2C_CLIENT_ID = "1be02d9e-f580-4b4b-9145-87ef2ac21496";
+export const B2C_POLICIES = {
+  login: "B2C_1A_Clalit_ROPC_Login_PlainText",
+  otp: "B2C_1A_Clalit_ROPC_OTP_PlainText",
+  otpVerify: "B2C_1A_Clalit_ROPC_OTP_Verify_PlainText",
+  bio: "B2C_1A_Clalit_ROPC_BIO_PlainText",
+  bioRegister: "B2C_1A_Clalit_ROPC_BIO_Register_PlainText",
+} as const;
+export const b2cTokenUrl = (policy: string): string => `${B2C_ORIGIN}/${B2C_TENANT}/${policy}/oauth2/v2.0/token`;
+
+/**
  * The pharmacy booking hosts. Only a request that names itself as pharmacy booking reaches them, and they
  * get no cookies and keep none: theirs are set for all of clalit.co.il and would ride along to the portal.
  */

@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ClalitSession } from "@clalit/core";
+import type { B2CCredential, ClalitSession } from "@clalit/core";
 
 export function configDir(): string {
   if (process.env.CLALIT_CONFIG_DIR) return process.env.CLALIT_CONFIG_DIR;
@@ -12,6 +12,10 @@ export function configDir(): string {
 
 export function sessionPath(): string {
   return join(configDir(), "session.json");
+}
+
+export function b2cPath(): string {
+  return join(configDir(), "b2c.json");
 }
 
 async function writePrivate(path: string, data: string): Promise<void> {
@@ -44,8 +48,27 @@ export async function loadSession(): Promise<ClalitSession | undefined> {
 }
 
 export async function clearSession(): Promise<void> {
-  const { unlink } = await import("node:fs/promises");
   await unlink(sessionPath()).catch(() => undefined);
+}
+
+/** The permanent sign-in device credential. Same 0600 handling as the session. */
+export async function saveB2C(cred: B2CCredential): Promise<void> {
+  await writePrivate(b2cPath(), JSON.stringify(cred, null, 2));
+}
+
+/** Only the fields a refresh needs: anything else in an older file (such as the ID) is not carried on. */
+export async function loadB2C(): Promise<B2CCredential | undefined> {
+  try {
+    const { version, glassboxId, deviceId, registerId, accessToken, registeredAt } = JSON.parse(await readFile(b2cPath(), "utf8")) as Partial<B2CCredential>;
+    if (version !== 1 || !glassboxId || !deviceId || !registerId || !accessToken || !registeredAt) return undefined;
+    return { version, glassboxId, deviceId, registerId, accessToken, registeredAt };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function clearB2C(): Promise<void> {
+  await unlink(b2cPath()).catch(() => undefined);
 }
 
 /** The key ref tokens are signed with, made once and kept beside the session. */

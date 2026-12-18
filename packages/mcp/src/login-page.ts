@@ -29,14 +29,14 @@ export class LoginPage {
     this.#port = undefined;
     this.#running = runLoginHttp({
       open: false,
+      onSignedIn: this.#onSignedIn,
       onListening: (port) => {
         this.#port = port;
       },
     }).then(
-      async (code) => {
+      (code) => {
         this.#log(code === 0 ? "signed in" : `sign-in page closed (exit ${code})`);
         this.#running = undefined;
-        if (code === 0) await this.#onSignedIn();
         return code;
       },
       (err: unknown) => {

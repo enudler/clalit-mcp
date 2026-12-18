@@ -24,6 +24,7 @@ import {
   type LoginPrompts,
   type OtpChallenge,
 } from "@clalit/core";
+import { csrfField, errorBlock, escapeHtml, layout as pageLayout, redirectSeeOther } from "./page.js";
 import { saveSession } from "./store.js";
 import { warmPortalCookiesViaPlaywright } from "./playwright-cookies.js";
 
@@ -33,7 +34,6 @@ export const HTTP_LOGIN_TTL_MS = 30 * 60 * 1000;
 /** After CAPTCHA Continue: show OTP or a clear error within this budget. */
 export const CAPTCHA_CHECK_TIMEOUT_MS = CAPTCHA_CHECK_BUDGET_MS;
 const BODY_LIMIT = 32 * 1024;
-const CLIENT_LABEL = "clalit-mcp";
 
 const LOCK_SCRIPT =
   'addEventListener("submit",function(e){var f=e.target;if(!(f instanceof HTMLFormElement))return;if(f.dataset.sent==="1"){e.preventDefault();return}f.dataset.sent="1";var b=f.querySelector("button");if(b){b.disabled=true}});addEventListener("pageshow",function(ev){if(ev.persisted){for(var f of document.forms){delete f.dataset.sent;var b=f.querySelector("button");if(b)b.disabled=false}}})';
@@ -47,39 +47,18 @@ export const PAGE_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
 };
 
-export function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
+export { escapeHtml };
 
-const STYLE = `:root{color-scheme:light dark}
-body{font:16px/1.5 system-ui,sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:1rem}
-main{max-width:26rem;width:100%}
-h1{font-size:1.25rem;margin:0 0 .25rem}
-p{margin:.25rem 0 1rem;opacity:.8}
-label{display:block;margin:.75rem 0 .25rem;font-weight:600}
-input[type=text]{width:100%;box-sizing:border-box;padding:.6rem;font:inherit;border:1px solid #8888;border-radius:.4rem}
-button{margin-top:1rem;padding:.6rem 1.1rem;font:inherit;border:0;border-radius:.4rem;background:#0b6e4f;color:#fff;cursor:pointer}
-button:disabled,form[data-sent] button{opacity:.6;cursor:default;pointer-events:none}
-.note{font-size:.85rem;opacity:.7}
-.err{color:#b00020;margin:0 0 1rem}
-.why{border:1px solid #b0002055;border-radius:.4rem;padding:.5rem .75rem;margin:0 0 1rem}
-.why p{opacity:1;margin:.25rem 0}
+// Only what the shared style lacks: the CAPTCHA image and the failure details.
+const CSS = `
+.why{border:1px solid var(--err);border-radius:10px;padding:.5rem .75rem;margin:0 0 1rem}
+.why p{margin:.25rem 0}
 code{font-size:.85em;word-break:break-all}
 ul.dumps{margin:.25rem 0 1rem;padding-inline-start:1.25rem;font-size:.85rem}
-img.captcha{max-width:100%;height:auto;border:1px solid #8884;border-radius:.4rem;margin:.5rem 0;background:#fff}`;
+img.captcha{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin:.5rem 0;background:#fff}`;
 
-function layout(title: string, body: string, opts?: { refreshSeconds?: number }): string {
-  const refresh =
-    opts?.refreshSeconds && opts.refreshSeconds > 0
-      ? `<meta http-equiv="refresh" content="${opts.refreshSeconds}"/>`
-      : "";
-  return `<!DOCTYPE html>
-<html lang="he" dir="rtl"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${refresh}<title>${escapeHtml(title)}</title><style>${STYLE}</style></head>
-<body><main>${body}</main><script>${LOCK_SCRIPT}</script></body></html>`;
-}
-
-function errorBlock(error?: string): string {
-  return error ? `<p class="err">${escapeHtml(error)}</p>` : "";
+function layout(title: string, body: string, refreshSeconds?: number): string {
+  return pageLayout(title, body, { css: CSS, script: LOCK_SCRIPT, ...(refreshSeconds ? { refreshSeconds } : {}) });
 }
 
 export function idPage(csrf: string, error?: string, presetId?: string): string {
@@ -87,14 +66,12 @@ export function idPage(csrf: string, error?: string, presetId?: string): string 
   return layout(
     "Sign in to Clalit",
     `<h1>Sign in to Clalit</h1>
-<p>${escapeHtml(CLIENT_LABEL)} needs your own Clalit session on this machine.</p>
+<p class="lede">Enter your ID number. A CAPTCHA and an SMS code come next.</p>
 ${errorBlock(error)}
 <form method="post" action="./">
-<input type="hidden" name="csrf" value="${escapeHtml(csrf)}"/>
+${csrfField(csrf)}
 <input type="hidden" name="step" value="id"/>
-<label for="id">Israeli ID number (תעודת זהות)</label>
-<input id="id" name="id" type="text" inputmode="numeric" autocomplete="username" required pattern="\\d{1,9}" value="${idVal}"/>
-<p class="note">CAPTCHA and SMS OTP come next. Nothing is solved automatically. Imperva is not bypassed.</p>
+<label>Israeli ID number (<bdi>תעודת זהות</bdi>)<input name="id" type="text" inputmode="numeric" autocomplete="username" required pattern="\\d{1,9}" value="${idVal}"/></label>
 <button type="submit">Continue</button>
 </form>`,
   );
@@ -106,20 +83,19 @@ export function captchaPage(
 ): string {
   const img = opts.hasImage
     ? `<p><img class="captcha" src="captcha.png" alt="CAPTCHA from Clalit portal"/></p>`
-    : `<p class="note">CAPTCHA image could not be loaded here. Open the Clalit portal in another tab on this machine if needed, then type the characters below.</p>`;
+    : `<p class="note">The CAPTCHA image didn't load here. Open the Clalit site in another tab on this computer, then type its characters below.</p>`;
   const hint = opts.fieldHint ? `<p class="note">Captcha field: ${escapeHtml(opts.fieldHint)}</p>` : "";
   return layout(
-    "Enter CAPTCHA",
-    `<h1>Enter CAPTCHA</h1>
-<p>Type the characters from the Clalit BotDetect image. This tool does not solve or bypass CAPTCHA.</p>
+    "Enter the CAPTCHA",
+    `<h1>Enter the CAPTCHA</h1>
+<p class="lede">Type the characters in the image. You solve it yourself; this tool never solves or bypasses it.</p>
 ${errorBlock(opts.error)}
 ${img}
 ${hint}
 <form method="post" action="./">
-<input type="hidden" name="csrf" value="${escapeHtml(csrf)}"/>
+${csrfField(csrf)}
 <input type="hidden" name="step" value="captcha"/>
-<label for="captcha">CAPTCHA text</label>
-<input id="captcha" name="captcha" type="text" autocomplete="off" required autofocus/>
+<label>Characters<input name="captcha" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus/></label>
 <button type="submit">Continue</button>
 </form>`,
   );
@@ -127,15 +103,14 @@ ${hint}
 
 export function otpPage(csrf: string, message: string, error?: string): string {
   return layout(
-    "Enter SMS code",
-    `<h1>Enter SMS code</h1>
-<p>${escapeHtml(message)}</p>
+    "Enter the SMS code",
+    `<h1>Enter the SMS code</h1>
+<p class="lede" dir="auto">${escapeHtml(message)}</p>
 ${errorBlock(error)}
 <form method="post" action="./">
-<input type="hidden" name="csrf" value="${escapeHtml(csrf)}"/>
+${csrfField(csrf)}
 <input type="hidden" name="step" value="otp"/>
-<label for="otp">SMS OTP</label>
-<input id="otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" required pattern="\\d{4,8}" autofocus/>
+<label>SMS code<input name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" required pattern="\\d{4,8}" autofocus/></label>
 <button type="submit">Sign in</button>
 </form>`,
   );
@@ -145,7 +120,7 @@ export function donePage(): string {
   return layout(
     "Signed in",
     `<h1>Signed in</h1>
-<p>Session saved under the clalit-mcp config directory (mode 0600). You can close this tab.</p>
+<p class="lede">Session saved under the clalit-mcp config directory (mode 0600). You can close this tab.</p>
 <p class="note">Idle sessions expire after ~30 minutes of inactivity. Re-run login when reads fail.</p>`,
   );
 }
@@ -187,24 +162,14 @@ ${failureDetailsBlock(details)}
 export function waitingPage(title: string, body: string, refreshSeconds = 2): string {
   return layout(
     title,
-    `<h1>${escapeHtml(title)}</h1><p class="note">${escapeHtml(body)}</p>`,
-    { refreshSeconds },
+    `<h1>${escapeHtml(title)}</h1><p class="lede">${escapeHtml(body)}</p>`,
+    refreshSeconds,
   );
 }
 
 function sendHtml(res: ServerResponse, status: number, html: string, extra: Record<string, string> = {}): void {
   res.writeHead(status, { ...PAGE_HEADERS, ...extra });
   res.end(html);
-}
-
-/** PRG: POST → 303 → GET so Refresh/double-Continue cannot replay the POST. */
-function redirectSeeOther(res: ServerResponse, location = "./"): void {
-  res.writeHead(303, {
-    location,
-    "cache-control": "no-store",
-    "content-type": "text/plain; charset=utf-8",
-  });
-  res.end("Redirecting…\n");
 }
 
 async function readBody(req: IncomingMessage): Promise<string | null> {
@@ -351,6 +316,8 @@ export interface RunLoginHttpOptions {
   skipLock?: boolean;
   /** Told the loopback port once the page listens (e.g. to proxy to it). */
   onListening?: (port: number) => void;
+  /** Awaited once the session is saved, before the page reports done: the MCP front takes over from there. */
+  onSignedIn?: () => Promise<void>;
 }
 
 /**
@@ -726,6 +693,8 @@ async function runLoginHttpUnlocked(options: RunLoginHttpOptions = {}): Promise<
       const session = await client.exportSession();
       await saveSession(session);
       clearPhaseWatchdog();
+      // The session is saved: whatever the hook does, this sign-in worked.
+      await options.onSignedIn?.().catch((err: unknown) => console.error(`[login] after sign-in: ${err instanceof Error ? err.message : String(err)}`));
       phase = "done";
       lastError = undefined;
       settleExit(0);

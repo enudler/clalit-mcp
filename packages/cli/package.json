@@ -15,7 +15,8 @@
   "type": "module",
   "exports": {
     "./store": "./src/store.ts",
-    "./http-login": "./src/http-login.ts"
+    "./http-login": "./src/http-login.ts",
+    "./page": "./src/page.ts"
   },
   "dependencies": {
     "@clalit/core": "0.1.0"

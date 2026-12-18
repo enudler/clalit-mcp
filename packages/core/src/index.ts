@@ -19,4 +19,5 @@ export * from "./export/index.js";
 export * from "./family.js";
 export * from "./appointments.js";
 export * from "./pharmacy.js";
+export * from "./b2c.js";
 export * from "./ref-signing.js";

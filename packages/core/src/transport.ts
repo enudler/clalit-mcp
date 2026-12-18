@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Cookie, CookieJar, type SerializedCookieJar } from "tough-cookie";
 import {
   ALLOWED_ORIGINS,
+  B2C_ORIGIN,
   COOKIELESS_ORIGINS,
   DEFAULT_IDLE_TTL_MS,
   MIN_REQUEST_GAP_MS,
@@ -39,6 +40,8 @@ export interface TransportRequestInit extends RequestInit {
   allowLoginHtml?: boolean;
   /** Lets this one request go to the pharmacy booking hosts, which nothing else may reach. */
   pharmacyBooking?: boolean;
+  /** Lets this one request go to the B2C sign-in host (permanent sign-in), which nothing else may reach. */
+  b2c?: boolean;
 }
 
 /** Browser / Playwright cookie shape (values never logged). */
@@ -61,11 +64,19 @@ function originOf(url: string): string {
   return new URL(url).origin;
 }
 
-function assertAllowed(url: string, pharmacyBooking = false): void {
+function assertAllowed(url: string, pharmacyBooking = false, b2c = false): void {
   const origin = originOf(url);
-  if (!ALLOWED_ORIGINS.has(origin) && !(pharmacyBooking && COOKIELESS_ORIGINS.has(origin))) {
+  const allowed =
+    ALLOWED_ORIGINS.has(origin) ||
+    (pharmacyBooking && COOKIELESS_ORIGINS.has(origin)) ||
+    (b2c && origin === B2C_ORIGIN);
+  if (!allowed) {
     throw new ClalitError("ORIGIN_NOT_ALLOWED", "Request target is outside the Clalit allowlist.");
   }
+}
+
+function noCookies(origin: string): boolean {
+  return COOKIELESS_ORIGINS.has(origin) || origin === B2C_ORIGIN;
 }
 
 function isRedirectStatus(status: number): boolean {
@@ -275,7 +286,7 @@ export class ClalitTransport {
   async request(input: string | URL, init: TransportRequestInit = {}): Promise<Response> {
     const run = async (): Promise<Response> => {
       const url = String(input);
-      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking);
+      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking, init.b2c);
       const absolute = url.startsWith("http") ? url : PORTAL_ORIGIN + url;
 
       const gap = this.#minGapMs - (this.#now() - this.#lastRequestAt);
@@ -283,7 +294,7 @@ export class ClalitTransport {
         await new Promise((r) => setTimeout(r, gap));
       }
 
-      const cookieless = COOKIELESS_ORIGINS.has(new URL(absolute).origin);
+      const cookieless = noCookies(new URL(absolute).origin);
       const cookieHeader = cookieless ? "" : await this.#jar.getCookieString(absolute);
       const headers = new Headers(init.headers);
       if (cookieHeader && !headers.has("cookie")) headers.set("cookie", cookieHeader);
@@ -444,7 +455,7 @@ async function debugTee(url: string, method: string, response: Response): Promis
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const u = new URL(url);
     const location = response.headers.get("location");
-    if (COOKIELESS_ORIGINS.has(u.origin) || HANDOVER_PATHS.test(u.pathname) || (location && new URL(location, u).origin !== u.origin)) return;
+    if (noCookies(u.origin) || HANDOVER_PATHS.test(u.pathname) || (location && new URL(location, u).origin !== u.origin)) return;
     const ct = response.headers.get("content-type") ?? "";
     const ext = /pdf|octet/i.test(ct) ? "bin" : /json/i.test(ct) ? "json" : "html";
     const name = `${String(++debugSeq).padStart(3, "0")}_${method.toUpperCase()}_${response.status}_${u.pathname.replace(/^\/OnlineWeb\//i, "").replace(/[^\w.-]+/g, "_")}.${ext}`;

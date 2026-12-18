@@ -55,6 +55,7 @@ Files:
 | File | Contents | Mode |
 | --- | --- | --- |
 | `session.json` | Serialized cookie jar + `authenticatedAt` (+ `userAgent` after `login --browser`) | `0600` |
+| `b2c.json` | Permanent sign-in (CLALIT_B2C): device credential — `glassboxId`, `deviceId`, `registerId` (the register token's `sub`), rolling `accessToken`, `registeredAt`. No ID or password | `0600` |
 | `browser-profile/` | The browser profile `login --browser` opens (the browser's own cookie store, encrypted by the browser as usual) | `0700` |
 | `login-record-*.json` | `login --browser --record`: the sign-in's request **shapes** — paths, query keys, field names, value classes and lengths, cookie **names** (never a value) | `0600` |
 | `captcha-rejected-*.json` | Redacted CAPTCHA_REJECTED dump (HTML field shape + POST **keys** only; no ID/captcha/viewstate values) | `0600` |
@@ -89,6 +90,49 @@ Start with `why.why` in the newest `login-hops-*.json`. The same reason code is 
 
 On a residential machine, login may optionally warm those defense cookies via **Playwright** (Chrome channel when available) before the Node CAPTCHA/OTP chain, then merges `Domain=.clalit.co.il` cookies into the tough-cookie jar with `loose` parsing. Playwright is a **devDependency** only (`npm install` in this repo). Login works without it; when Playwright is missing, the warm step is skipped.
 
+
+## Always on (Azure AD B2C) — `CLALIT_B2C=1`, off by default
+
+The mobile app does not use the WebForms cookie session. It signs in through **Azure AD B2C** custom ROPC
+policies (tenant `clalitb2cprod.onmicrosoft.com`) and reads data from an Azure APIM JSON gateway with a
+Bearer token. After one SMS sign-in, B2C registers this machine as a device (the app's fingerprint/Face ID
+login), and the device credential then refreshes headlessly, with no CAPTCHA and no SMS.
+
+Set it up from the sign-in page: after the usual sign-in, choose **Permanent** and enter the Clalit app
+username, password and ID, then the SMS code ([MCP.md](MCP.md#sign-in-page)). The password is held in memory
+between those two steps only and never saved.
+
+Request shapes are rebuilt from the decompiled app's token-request builders (`packages/core/src/b2c.ts`) and
+confirmed live (2026-12-18). Every request sends `client_id == scope == <guid>` and a `clalit_glassbox_id`
+(a per-install uuid); without them B2C's REST credential step fails.
+
+1. `login(id, username, password)`: the **app username** (not the ID) and password, with the ID as
+   `clalit_user_id`. Sends no SMS.
+2. `sendOtp`: sends the SMS and returns a new token; the verify step must carry that token, not the login one
+   (with the login token B2C answers `OTPCodeExpired`).
+3. `verifyOtp(code)`.
+4. `registerBio`: ID, username and password again, plus a generated `deviceId`. The register id is the `sub`
+   claim of the token it returns, which lasts about 7 days.
+5. `refresh(credential)`, headlessly from then on: dummy `username/password = "postVerifyBio"` plus
+   `clalit_register_id`, `clalit_device_id`, `clalit_bio_type`, `clalit_device_info` and the rolling
+   `access_token`. Each refresh returns a new 24-hour token. B2C sends `expires_in` as a string.
+
+There is no client secret and no refresh token. A revoked device fails the REST credential check →
+`REAUTHENTICATION_REQUIRED`; Clalit's own `TechnicalError` (`ReturnCode-1`) does not. The on-device values the
+disassembly doesn't show are constants in `b2c.ts`, as they worked live: `clalit_message_type` `1`,
+`clalit_os_type` `2`, `clalit_bio_type` `2`, `clalit_device_info` `clalit-mcp`. A registration is bound to them.
+
+The B2C host is a public constant (`B2C_ORIGIN` in `constants.ts`), reached only by a request that sets the
+per-request `b2c` flag, and cookieless. No credential, ID or token is in the repo; the device credential lives
+only in `b2c.json` (0600), which holds no ID or password.
+
+While the MCP server runs with `CLALIT_B2C=1`, it looks at the device token every 30 minutes, on its own timer
+(not the keep-alive's), and rolls it once it is 12 hours old. When Clalit refuses the device (revoked, or
+the token expired), it deletes `b2c.json`, so the page offers the setup again. Whether B2C still refreshes from an expired token
+(the server off for a day) is untested. The tools still read through the WebForms session, so a trusted device does
+not yet spare a new CAPTCHA + SMS when Clalit ends that session; reading through the app's data gateway instead
+is the next step. Choosing **Temporary** on the page deletes `b2c.json` from this computer only: the
+registration stays on the Clalit account. Sign out keeps it.
 
 ## Idle TTL
 
