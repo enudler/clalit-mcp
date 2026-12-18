@@ -55,7 +55,7 @@ Files:
 | File | Contents | Mode |
 | --- | --- | --- |
 | `session.json` | Serialized cookie jar + `authenticatedAt` (+ `userAgent` after `login --browser`) | `0600` |
-| `b2c.json` | Permanent sign-in (CLALIT_B2C): device credential — Israeli ID (`username`), `glassboxId`, `deviceId`, `deviceInfo`, `bioType`, `registerId` (the register token's `sub`), rolling `accessToken`, `registeredAt` | `0600` |
+| `b2c.json` | Permanent sign-in (CLALIT_B2C): device credential — `glassboxId`, `deviceId`, `registerId` (the register token's `sub`), rolling `accessToken`, `registeredAt`. No ID or password | `0600` |
 | `browser-profile/` | The browser profile `login --browser` opens (the browser's own cookie store, encrypted by the browser as usual) | `0700` |
 | `login-record-*.json` | `login --browser --record`: the sign-in's request **shapes** — paths, query keys, field names, value classes and lengths, cookie **names** (never a value) | `0600` |
 | `captcha-rejected-*.json` | Redacted CAPTCHA_REJECTED dump (HTML field shape + POST **keys** only; no ID/captcha/viewstate values) | `0600` |

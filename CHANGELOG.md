@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-18
+
+- **Sign-in page** (MCP): after the CAPTCHA + SMS sign-in, the page asks how to stay signed in: **Temporary**, with a length from 1 hour to "as long as Clalit allows" and the end time shown as you pick, or **Permanent**. Mobile-friendly, light and dark, no script. Every sign-in page (the ID, CAPTCHA and SMS steps too) now shares one look.
+- **Permanent sign-in**, off unless `CLALIT_B2C=1`: the Clalit app's own sign-in (Azure AD B2C). The app username, password and ID, then one SMS code, register this computer as a trusted device, and the server then refreshes its token headlessly, with no CAPTCHA and no SMS. The password is never saved; `b2c.json` (0600) keeps a device key and no ID. Checked against the live service. The tools still read through the website session, so when Clalit ends it you sign in again; reading through the app's gateway is the next step ([docs/AUTH.md](docs/AUTH.md#always-on-azure-ad-b2c--clalit_b2c1-off-by-default)).
+- **Transport**: the B2C host is reached only by a B2C request, with no cookies; the pharmacy-booking switch cannot reach it.
+
 ## 2026-12-17
 
 - **Clalit Smile (dental)** (MCP): `list_smile_services` and `search_smile_clinics`, and `kind: smile` on `find_appointment_slots` and `book_appointment` (booking needs `CLALIT_ALLOW_BOOKING=1`, preview then confirmation code, as before). The visit is in `list_appointments` and `cancel_appointment` cancels it. Same appointments application as specialists, so no new host or switch. The portal offers each member their own services (not every member gets a hygienist) and refuses a search while the member holds a visit of that kind.
