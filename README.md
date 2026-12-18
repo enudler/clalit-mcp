@@ -124,7 +124,9 @@ Find your node path with `which node`. Quit Claude fully (Cmd+Q) and reopen.
 
 ### Signing in from the assistant
 
-A session made with `login` is picked up. Without one, the tools answer with a link to a sign-in page the server serves itself on `http://localhost:8765/` (`clalit_login` returns the same link): open it, pick how long to stay signed in (1 hour to 1 week, or as long as Clalit allows; `CLALIT_SESSION_LENGTH` sets the choice offered first, 1 day unless set), and enter the ID, the CAPTCHA and the SMS code there — only ever on that page, never in the chat. While the server runs it keeps the session alive and signs out at the end of the length you picked ([docs/MCP.md](docs/MCP.md)).
+A session made with `login` is picked up. Without one, the tools answer with a link to a sign-in page the server serves itself on `http://localhost:8765/` (`clalit_login` returns the same link): open it, enter the ID, the CAPTCHA and the SMS code there — only ever on that page, never in the chat — then pick how long to stay signed in (1 hour to 1 week, or as long as Clalit allows; `CLALIT_SESSION_LENGTH` sets the length applied until you pick, 1 day unless set). While the server runs it keeps the session alive and signs out at the end of the length you picked ([docs/MCP.md](docs/MCP.md)).
+
+With `CLALIT_B2C=1` the page also offers **permanent** sign-in: your Clalit app username, password and ID, then one SMS code, register this computer as a trusted device, the way the Clalit app remembers your phone, and the session is kept for as long as Clalit allows. The password is not saved; the device credential is `b2c.json` (mode 0600) in the config folder. For now the tools still read through the website session, so when Clalit ends it you sign in again with the CAPTCHA and an SMS code ([docs/AUTH.md](docs/AUTH.md#always-on-azure-ad-b2c--clalit_b2c1-off-by-default)).
 
 ### Tools
 

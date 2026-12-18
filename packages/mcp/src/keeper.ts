@@ -42,12 +42,6 @@ export interface KeeperOptions {
   open?: (session: ClalitSession) => Promise<ClalitClient>;
   now?: () => number;
   log?: (line: string) => void;
-  /**
-   * The "always on" source (CLALIT_B2C): a headless B2C BIO refresh, run on every keep-alive round
-   * independent of the WebForms session (it outlives it). Off unless wired. Its failures never touch
-   * the WebForms session — the readers still run on WebForms; this only keeps the B2C token fresh.
-   */
-  b2cRefresh?: () => Promise<void>;
 }
 
 export const DEFAULT_KEEP_ALIVE_MS = 4 * 60_000;
@@ -70,7 +64,6 @@ export class SessionKeeper {
   readonly #open: (session: ClalitSession) => Promise<ClalitClient>;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
-  readonly #b2cRefresh: (() => Promise<void>) | undefined;
   #client: ClalitClient | undefined;
   #status: KeeperStatus = { state: "signed_out" };
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -89,7 +82,6 @@ export class SessionKeeper {
     this.#open = options.open ?? connect;
     this.#now = options.now ?? Date.now;
     this.#log = options.log ?? ((line) => console.error(`[keeper] ${line}`));
-    this.#b2cRefresh = options.b2cRefresh;
   }
 
   status(): KeeperStatus {
@@ -176,7 +168,6 @@ export class SessionKeeper {
   /** One keep-alive round: a ping, plus a signed-in page check when due. */
   async tick(): Promise<void> {
     await this.#serial(async () => {
-      await this.#refreshB2C();
       const client = this.#client;
       if (!client) return;
       if (this.#pastEnd()) {
@@ -238,16 +229,6 @@ export class SessionKeeper {
       this.#set({ state: "signed_out" });
       this.#log("signed out");
     });
-  }
-
-  /** The always-on token refresh. Never throws: a WebForms-independent source must not break a keep-alive round. */
-  async #refreshB2C(): Promise<void> {
-    if (!this.#b2cRefresh) return;
-    try {
-      await this.#b2cRefresh();
-    } catch (err) {
-      this.#log(`B2C refresh failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
   }
 
   #pastEnd(): boolean {

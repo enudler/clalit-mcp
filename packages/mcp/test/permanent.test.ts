@@ -1,0 +1,98 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { B2CCredential } from "@clalit/core";
+import { CodeExpired, PermanentSignIn } from "../src/permanent.js";
+
+const SESSION = { accessToken: "AT", sub: "S" };
+const HOUR = 3_600_000;
+const jwtExpiring = (atMs: number) => `h.${Buffer.from(JSON.stringify({ exp: atMs / 1000 })).toString("base64url")}.s`;
+const cred = (accessToken = "AT2"): B2CCredential => ({ version: 1, glassboxId: "g", deviceId: "d", registerId: "R", accessToken, registeredAt: "2026-12-18T08:48:00.000Z" });
+
+function setup(opts: { saved?: B2CCredential; refresh?: () => Promise<B2CCredential> } = {}) {
+  let stored = opts.saved;
+  const b2c = {
+    login: vi.fn(async () => SESSION),
+    sendOtp: vi.fn(async () => SESSION),
+    verifyOtp: vi.fn(async (_s: unknown, code: string) => {
+      if (code !== "123456") throw new Error("wrong code");
+    }),
+    registerBio: vi.fn(async () => cred()),
+    refresh: vi.fn(opts.refresh ?? (async () => cred("AT3"))),
+  };
+  const permanent = new PermanentSignIn({
+    b2c,
+    load: async () => stored,
+    save: async (c) => {
+      stored = c;
+    },
+    clear: async () => {
+      stored = undefined;
+    },
+    now: () => 0,
+  });
+  return { permanent, b2c, stored: () => stored };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("permanent sign-in setup", () => {
+  test("a computer that is already a trusted device sends no SMS and is not re-registered", async () => {
+    const { permanent, b2c } = setup({ saved: cred() });
+    await permanent.sendCode("123456789", "user", "pw");
+    expect(b2c.login).not.toHaveBeenCalled();
+    expect(b2c.sendOtp).not.toHaveBeenCalled();
+  });
+
+  test("a double submit sends one SMS", async () => {
+    const { permanent, b2c } = setup();
+    await Promise.all([permanent.sendCode("123456789", "user", "pw"), permanent.sendCode("123456789", "user", "pw")]);
+    await permanent.sendCode("123456789", "user", "pw");
+    expect(b2c.sendOtp).toHaveBeenCalledTimes(1);
+    expect(permanent.awaitingCode).toBe(true);
+  });
+
+  test("a wrong code can be retyped; the right one registers and saves the device", async () => {
+    const { permanent, b2c, stored } = setup();
+    await permanent.sendCode("123456789", "user", "pw");
+    await expect(permanent.confirm("000000")).rejects.toThrow("wrong code");
+    expect(permanent.awaitingCode).toBe(true);
+    await permanent.confirm("123456");
+    expect(b2c.registerBio).toHaveBeenCalledWith("123456789", "user", "pw");
+    expect(stored()).toEqual(cred());
+    expect(permanent.awaitingCode).toBe(false);
+  });
+
+  test("a setup nobody finishes drops the password after ten minutes", async () => {
+    vi.useFakeTimers();
+    const { permanent, b2c } = setup();
+    await permanent.sendCode("123456789", "user", "pw");
+    vi.advanceTimersByTime(10 * 60_000 + 1);
+    expect(permanent.awaitingCode).toBe(false);
+    await expect(permanent.confirm("123456")).rejects.toBeInstanceOf(CodeExpired);
+    expect(b2c.verifyOtp).not.toHaveBeenCalled();
+  });
+});
+
+describe("permanent sign-in upkeep", () => {
+  test("a token with more than half its life left is not refreshed; an older one is", async () => {
+    const fresh = setup({ saved: cred(jwtExpiring(20 * HOUR)) });
+    await fresh.permanent.refresh();
+    expect(fresh.b2c.refresh).not.toHaveBeenCalled();
+
+    const old = setup({ saved: cred(jwtExpiring(2 * HOUR)) });
+    await old.permanent.refresh();
+    expect(old.stored()?.accessToken).toBe("AT3");
+  });
+
+  test("forgetting while a refresh is in flight leaves no device behind", async () => {
+    let finish!: (c: B2CCredential) => void;
+    const { permanent, stored } = setup({ saved: cred(jwtExpiring(HOUR)), refresh: () => new Promise((r) => (finish = r)) });
+    const refreshing = permanent.refresh();
+    const forgetting = permanent.forget();
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    finish(cred("AT3"));
+    await Promise.all([refreshing, forgetting]);
+    expect(stored()).toBeUndefined();
+  });
+});

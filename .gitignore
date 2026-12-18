@@ -51,4 +51,3 @@ scripts/pw-proof*.mjs
 **/captcha*.png
 **/captcha*.jpeg
 **/captcha*.webp
-b2c-signin.mts

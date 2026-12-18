@@ -217,25 +217,4 @@ describe("SessionKeeper keeps the session on anything but a sign-in demand", () 
     expect(keeper.status().state).toBe("signed_out");
     expect(keeper.status().lastError).toBe("bad cookie jar");
   });
-
-  test("b2cRefresh runs on every tick even with no WebForms session (it outlives it)", async () => {
-    const b2cRefresh = vi.fn(async () => undefined);
-    const keeper = new SessionKeeper({ store: fakeStore(), b2cRefresh, log: () => undefined });
-    await keeper.reload();
-    await keeper.tick();
-    expect(b2cRefresh).toHaveBeenCalledOnce();
-  });
-
-  test("a failing b2cRefresh never breaks the WebForms keep-alive", async () => {
-    const client = fakeClient();
-    const b2cRefresh = vi.fn(async () => {
-      throw new Error("invalid_grant");
-    });
-    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => client, b2cRefresh, log: () => undefined });
-    await keeper.reload();
-    await keeper.tick();
-    expect(b2cRefresh).toHaveBeenCalled();
-    expect(client.refreshSession).toHaveBeenCalled();
-    expect(keeper.status().state).toBe("signed_in");
-  });
 });

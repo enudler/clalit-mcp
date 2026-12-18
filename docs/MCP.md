@@ -44,9 +44,9 @@ Booking a specialist has not been verified against the live portal yet. Read the
 
 The server starts a small page on `CLALIT_LOGIN_HOST:CLALIT_LOGIN_PORT` (default `127.0.0.1:8765`) the first time someone needs to sign in. The page:
 
-- asks how long the session should last (1 hour to 1 week, or as long as Clalit allows). `CLALIT_SESSION_LENGTH` (`1h`, `6h`, `12h`, `1d`, `2d`, `1w`, `max`) sets the choice offered first and the length of a session made with the CLI; it is `1d` unless set;
-- then runs the same ID, CAPTCHA and SMS code steps as `login` in the CLI ([AUTH.md](AUTH.md));
-- shows the session's state afterwards, with "Sign in again" and "Sign out".
+- runs the same ID, CAPTCHA and SMS code steps as `login` in the CLI ([AUTH.md](AUTH.md));
+- then asks how to keep you signed in. **Temporary** ends at a time you pick (1 hour to 1 week, or as long as Clalit allows); `CLALIT_SESSION_LENGTH` (`1h`, `6h`, `12h`, `1d`, `2d`, `1w`, `max`) sets the length applied until you pick, and the length of a session made with the CLI; it is `1d` unless set. **Permanent** (only with `CLALIT_B2C=1`) registers this computer as a trusted device with Clalit's app sign-in: app username, password and ID, then one SMS code. The password is not saved; the device credential is `b2c.json` (0600). It keeps the session as long as Clalit allows, but the tools still read through the website session, so when Clalit ends that one you sign in again ([AUTH.md](AUTH.md#always-on-azure-ad-b2c--clalit_b2c1-off-by-default));
+- has "Sign out", which keeps a trusted device. Choosing Temporary turns permanent sign-in off: it deletes `b2c.json` from this computer (the registration stays on the Clalit account).
 
 It answers only to loopback names (`localhost`, `127.0.0.1`), or, when `CLALIT_LOGIN_URL` is set, only to the host in that URL, and every form carries a per-process token, so another website cannot drive it from your browser. Anyone who can open the page can sign in or out, so keep it on loopback, or behind your own authentication when hosted ([HOSTING.md](HOSTING.md)).
 

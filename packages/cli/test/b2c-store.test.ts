@@ -14,7 +14,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const CRED = { version: 1 as const, username: "id", glassboxId: "gb", deviceId: "dev", deviceInfo: "clalit-mcp", bioType: "2", registerId: "reg", accessToken: "AT" };
+const CRED = { version: 1 as const, glassboxId: "gb", deviceId: "dev", registerId: "reg", accessToken: "AT", registeredAt: "2026-12-18T08:48:00.000Z" };
 
 test("b2c credential round-trips and is written 0600", async () => {
   await saveB2C(CRED);
@@ -22,8 +22,10 @@ test("b2c credential round-trips and is written 0600", async () => {
   expect(await loadB2C()).toEqual(CRED);
 });
 
-test("a credential missing the device/glassbox/username ids is rejected, and clear removes it", async () => {
-  await saveB2C({ ...CRED, deviceId: "", glassboxId: "" } as never);
+test("an older file loads without its extra fields (such as the ID); one missing the register id does not load", async () => {
+  await saveB2C({ ...CRED, username: "123456789", bioType: "2" } as never);
+  expect(await loadB2C()).toEqual(CRED);
+  await saveB2C({ ...CRED, registerId: "" });
   expect(await loadB2C()).toBeUndefined();
   await saveB2C(CRED);
   await clearB2C();
