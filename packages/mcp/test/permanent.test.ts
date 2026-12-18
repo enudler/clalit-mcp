@@ -77,6 +77,17 @@ describe("permanent sign-in setup", () => {
     expect(permanent.awaitingCode).toBe(false);
   });
 
+  test("an earlier setup's timer does not end a newer one early", async () => {
+    vi.useFakeTimers();
+    const { permanent } = setup();
+    await permanent.sendCode("123456789", "user", "pw");
+    permanent.cancel();
+    vi.advanceTimersByTime(9 * 60_000);
+    await permanent.sendCode("123456789", "user", "pw");
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(permanent.awaitingCode).toBe(true);
+  });
+
   test("a setup nobody finishes drops the password after ten minutes", async () => {
     vi.useFakeTimers();
     const { permanent, b2c } = setup();

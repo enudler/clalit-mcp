@@ -40,7 +40,7 @@ export class PermanentSignIn {
   readonly #now: () => number;
   #pending: Pending | undefined;
   #sending: Promise<void> | undefined;
-  /** Bumped by cancel and forget, so a send already under way keeps no password. */
+  /** Bumped whenever a setup ends, so neither a send under way nor an old expiry timer touches the next one. */
   #epoch = 0;
   #chain: Promise<unknown> = Promise.resolve();
 
@@ -74,7 +74,7 @@ export class PermanentSignIn {
       const pending = this.#pending;
       if (!pending) throw new CodeExpired("The SMS code expired.");
       await this.#b2c.verifyOtp(pending.session, code);
-      this.#pending = undefined;
+      this.cancel();
       await this.#save(await this.#b2c.registerBio(pending.id, pending.username, pending.password));
     });
   }
@@ -111,11 +111,10 @@ export class PermanentSignIn {
     await this.#b2c.login(id, username, password);
     const session = await this.#b2c.sendOtp(id);
     if (epoch !== this.#epoch) return;
-    const pending = { id, username, password, session };
-    this.#pending = pending;
-    // The password must not outlive the setup when nobody comes back to the page.
+    this.#pending = { id, username, password, session };
+    // The password must not outlive the setup when nobody comes back to the page. The timer holds only the epoch.
     setTimeout(() => {
-      if (this.#pending === pending) this.#pending = undefined;
+      if (this.#epoch === epoch) this.cancel();
     }, CODE_TTL_MS).unref();
   }
 
