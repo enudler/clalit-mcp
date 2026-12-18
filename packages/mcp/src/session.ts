@@ -209,7 +209,8 @@ export class SessionManager {
     if (path === "/sign-out") {
       await this.signOut();
     } else if (path === "/sign-in") {
-      this.#login.start();
+      // From a stale page: a sign-in started while signed in could never be reached.
+      if (this.keeper.status().state !== "signed_in") this.#login.start();
     } else if (path === "/keep") {
       const length = SESSION_LENGTHS[form.get("length") ?? ""];
       if (!length) {

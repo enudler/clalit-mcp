@@ -1,10 +1,11 @@
-import { ClalitB2C, ClalitTransport, tokenExpiresAt, type B2CCredential, type B2CSession } from "@clalit/core";
+import { ClalitB2C, ClalitTransport, tokenIssuedAt, type B2CCredential, type B2CSession } from "@clalit/core";
 import { clearB2C, loadB2C, saveB2C } from "@clalit/cli/store";
 
 /** How long a sent SMS code can be confirmed before the setup starts over. */
 const CODE_TTL_MS = 10 * 60_000;
-// ponytail: rolls a 24-hour token once it is past half its life; whether B2C refreshes from an expired one is untested.
-const REFRESH_WHEN_LEFT_MS = 12 * 3_600_000;
+// A refreshed token lasts 24 hours, the one registration returns about 7 days; both roll at 12 hours old.
+// ponytail: whether B2C refreshes from an expired token (server off for a day) is untested.
+const REFRESH_AFTER_MS = 12 * 3_600_000;
 
 /** The code step was reached with no code pending (it expired, or the setup was cancelled). */
 export class CodeExpired extends Error {}
@@ -39,6 +40,8 @@ export class PermanentSignIn {
   readonly #now: () => number;
   #pending: Pending | undefined;
   #sending: Promise<void> | undefined;
+  /** Bumped by cancel and forget, so a send already under way keeps no password. */
+  #epoch = 0;
   #chain: Promise<unknown> = Promise.resolve();
 
   constructor(deps: PermanentDeps = {}) {
@@ -79,26 +82,30 @@ export class PermanentSignIn {
   refresh(): Promise<void> {
     return this.#serial(async () => {
       const cred = await this.#load();
-      if (!cred || tokenExpiresAt(cred) - this.#now() > REFRESH_WHEN_LEFT_MS) return;
+      if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
       await this.#save(await this.#b2c.refresh(cred));
     });
   }
 
   /** Deletes the device credential from this computer; the registration stays on the Clalit account. */
   forget(): Promise<void> {
-    this.#pending = undefined;
+    this.cancel();
     return this.#serial(() => this.#clear());
   }
 
   cancel(): void {
     this.#pending = undefined;
+    this.#epoch++;
   }
 
   async #send(id: string, username: string, password: string): Promise<void> {
+    const epoch = this.#epoch;
     if (await this.#load()) return;
     // Login first: a wrong password fails here, before an SMS is sent.
     await this.#b2c.login(id, username, password);
-    const pending = { id, username, password, session: await this.#b2c.sendOtp(id) };
+    const session = await this.#b2c.sendOtp(id);
+    if (epoch !== this.#epoch) return;
+    const pending = { id, username, password, session };
     this.#pending = pending;
     // The password must not outlive the setup when nobody comes back to the page.
     setTimeout(() => {

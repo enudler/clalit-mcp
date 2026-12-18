@@ -50,10 +50,10 @@ function claimsOf(token: string | undefined): Record<string, unknown> {
   }
 }
 
-/** When a credential's access token expires (epoch ms); 0 when it can't be read. */
-export function tokenExpiresAt(cred: B2CCredential): number {
-  const exp = claimsOf(cred.accessToken).exp;
-  return typeof exp === "number" ? exp * 1000 : 0;
+/** When a credential's access token was issued (epoch ms); 0 when it can't be read. */
+export function tokenIssuedAt(cred: B2CCredential): number {
+  const iat = claimsOf(cred.accessToken).iat;
+  return typeof iat === "number" ? iat * 1000 : 0;
 }
 
 function sessionFrom(body: TokenResponse): B2CSession {

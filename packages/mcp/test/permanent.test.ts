@@ -4,7 +4,9 @@ import { CodeExpired, PermanentSignIn } from "../src/permanent.js";
 
 const SESSION = { accessToken: "AT", sub: "S" };
 const HOUR = 3_600_000;
-const jwtExpiring = (atMs: number) => `h.${Buffer.from(JSON.stringify({ exp: atMs / 1000 })).toString("base64url")}.s`;
+const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+/** A token issued `ageMs` before the test clock (0) that lasts `lifeMs`. */
+const token = (ageMs: number, lifeMs = 24 * HOUR) => jwt({ iat: -ageMs / 1000, exp: (lifeMs - ageMs) / 1000 });
 const cred = (accessToken = "AT2"): B2CCredential => ({ version: 1, glassboxId: "g", deviceId: "d", registerId: "R", accessToken, registeredAt: "2026-12-18T08:48:00.000Z" });
 
 function setup(opts: { saved?: B2CCredential; refresh?: () => Promise<B2CCredential> } = {}) {
@@ -63,6 +65,18 @@ describe("permanent sign-in setup", () => {
     expect(permanent.awaitingCode).toBe(false);
   });
 
+  test("cancelling while the code is being sent keeps no password", async () => {
+    const { permanent, b2c } = setup();
+    let sent!: () => void;
+    b2c.sendOtp.mockImplementationOnce(() => new Promise((r) => (sent = () => r(SESSION))));
+    const sending = permanent.sendCode("123456789", "user", "pw");
+    await vi.waitFor(() => expect(sent).toBeTypeOf("function"));
+    permanent.cancel();
+    sent();
+    await sending;
+    expect(permanent.awaitingCode).toBe(false);
+  });
+
   test("a setup nobody finishes drops the password after ten minutes", async () => {
     vi.useFakeTimers();
     const { permanent, b2c } = setup();
@@ -75,19 +89,22 @@ describe("permanent sign-in setup", () => {
 });
 
 describe("permanent sign-in upkeep", () => {
-  test("a token with more than half its life left is not refreshed; an older one is", async () => {
-    const fresh = setup({ saved: cred(jwtExpiring(20 * HOUR)) });
-    await fresh.permanent.refresh();
-    expect(fresh.b2c.refresh).not.toHaveBeenCalled();
-
-    const old = setup({ saved: cred(jwtExpiring(2 * HOUR)) });
-    await old.permanent.refresh();
-    expect(old.stored()?.accessToken).toBe("AT3");
+  test("a token is rolled once it is 12 hours old, the 7-day one from registration too", async () => {
+    for (const [age, life, rolled] of [
+      [4 * HOUR, 24 * HOUR, false],
+      [13 * HOUR, 24 * HOUR, true],
+      [HOUR, 7 * 24 * HOUR, false],
+      [13 * HOUR, 7 * 24 * HOUR, true],
+    ] as const) {
+      const { permanent, stored } = setup({ saved: cred(token(age, life)) });
+      await permanent.refresh();
+      expect(stored()?.accessToken === "AT3").toBe(rolled);
+    }
   });
 
   test("forgetting while a refresh is in flight leaves no device behind", async () => {
     let finish!: (c: B2CCredential) => void;
-    const { permanent, stored } = setup({ saved: cred(jwtExpiring(HOUR)), refresh: () => new Promise((r) => (finish = r)) });
+    const { permanent, stored } = setup({ saved: cred(token(20 * HOUR)), refresh: () => new Promise((r) => (finish = r)) });
     const refreshing = permanent.refresh();
     const forgetting = permanent.forget();
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));

@@ -111,8 +111,8 @@ confirmed live (2026-12-18). Every request sends `client_id == scope == <guid>` 
 2. `sendOtp`: sends the SMS and returns a new token; the verify step must carry that token, not the login one
    (with the login token B2C answers `OTPCodeExpired`).
 3. `verifyOtp(code)`.
-4. `registerBio`: ID, username and password again, plus generated `deviceId`/`deviceInfo`/`bioType`. The
-   register id is the `sub` claim of the token it returns.
+4. `registerBio`: ID, username and password again, plus a generated `deviceId`. The register id is the `sub`
+   claim of the token it returns, which lasts about 7 days.
 5. `refresh(credential)`, headlessly from then on: dummy `username/password = "postVerifyBio"` plus
    `clalit_register_id`, `clalit_device_id`, `clalit_bio_type`, `clalit_device_info` and the rolling
    `access_token`. Each refresh returns a new 24-hour token. B2C sends `expires_in` as a string.
@@ -127,8 +127,8 @@ per-request `b2c` flag, and cookieless. No credential, ID or token is in the rep
 only in `b2c.json` (0600), which holds no ID or password.
 
 While the MCP server runs with `CLALIT_B2C=1`, it looks at the device token every 30 minutes, on its own timer
-(not the keep-alive's), and rolls it once less than half of its 24 hours is left. Whether B2C still refreshes
-from an expired token is untested. The tools still read through the WebForms session, so a trusted device does
+(not the keep-alive's), and rolls it once it is 12 hours old. Whether B2C still refreshes from an expired token
+(the server off for a day) is untested. The tools still read through the WebForms session, so a trusted device does
 not yet spare a new CAPTCHA + SMS when Clalit ends that session; reading through the app's data gateway instead
 is the next step. Choosing **Temporary** on the page deletes `b2c.json` from this computer only: the
 registration stays on the Clalit account. Sign out keeps it.

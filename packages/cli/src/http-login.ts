@@ -692,8 +692,9 @@ async function runLoginHttpUnlocked(options: RunLoginHttpOptions = {}): Promise<
       });
       const session = await client.exportSession();
       await saveSession(session);
-      await options.onSignedIn?.();
       clearPhaseWatchdog();
+      // The session is saved: whatever the hook does, this sign-in worked.
+      await options.onSignedIn?.().catch((err: unknown) => console.error(`[login] after sign-in: ${err instanceof Error ? err.message : String(err)}`));
       phase = "done";
       lastError = undefined;
       settleExit(0);
