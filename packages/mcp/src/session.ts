@@ -37,7 +37,7 @@ import {
 
 const log = (line: string): void => console.error(`[clalit-mcp] ${line}`);
 
-/** How often the permanent sign-in token is looked at; it is rolled only once it is 12 hours old. */
+/** How often the permanent sign-in token is looked at. */
 const B2C_CHECK_MS = 30 * 60_000;
 
 export interface SessionStatus extends KeeperStatus {
@@ -226,14 +226,13 @@ export class SessionManager {
 
   /** Permanent sign-in setup. Only on top of a live sign-in: the tools still read through that session. */
   async #permanentStep(form: URLSearchParams, res: ServerResponse): Promise<void> {
-    const permanent = this.#permanent;
     if (this.keeper.status().state !== "signed_in") {
       redirectSeeOther(res, "./");
       return;
     }
     const step = form.get("step");
     if (step === "cancel") {
-      permanent.cancel();
+      this.#permanent.cancel();
       redirectSeeOther(res, "permanent");
       return;
     }
@@ -246,7 +245,7 @@ export class SessionManager {
         return;
       }
       try {
-        await permanent.sendCode(id, username, password);
+        await this.#permanent.sendCode(id, username, password);
         redirectSeeOther(res, "permanent");
       } catch (err) {
         log(`permanent sign-in: sending the code failed (${err instanceof Error ? err.constructor.name : "error"})`);
@@ -260,7 +259,7 @@ export class SessionManager {
     }
     if (step === "confirm") {
       try {
-        await permanent.confirm(form.get("code")?.trim() ?? "");
+        await this.#permanent.confirm(form.get("code")?.trim() ?? "");
         await this.#keepFor(SESSION_LENGTHS.max![1]);
         log("permanent sign-in: this computer is registered");
         redirectSeeOther(res, "./");
@@ -268,9 +267,9 @@ export class SessionManager {
         log(`permanent sign-in: confirming failed (${err instanceof Error ? err.constructor.name : "error"})`);
         if (err instanceof CodeExpired) {
           // A double submit: the first one registered, so this one finds no code left.
-          if (await permanent.registered()) redirectSeeOther(res, "./");
+          if (await this.#permanent.registered()) redirectSeeOther(res, "./");
           else page(res, 200, permanentPage(this.#csrf, "The code expired. Send a new one."));
-        } else if (permanent.awaitingCode) {
+        } else if (this.#permanent.awaitingCode) {
           page(res, 200, permanentCodePage(this.#csrf, "Clalit didn't accept that code. Check it and try again."));
         } else {
           page(res, 200, permanentPage(this.#csrf, "The code was accepted, but registering this computer failed. Start again."));

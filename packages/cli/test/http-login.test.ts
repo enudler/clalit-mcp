@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   CAPTCHA_CHECK_TIMEOUT_MS,
   captchaPage,
-  escapeHtml,
   errorPage,
   failureDetailsBlock,
   HTTP_LOGIN_TTL_MS,
@@ -12,6 +11,7 @@ import {
   waitForAnswer,
   waitingPage,
 } from "../src/http-login.js";
+import { escapeHtml } from "../src/page.js";
 
 describe("http-login helpers", () => {
   test("TTL is at least 30 minutes", () => {

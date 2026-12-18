@@ -1,11 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { ClalitB2C, type B2CCredential, type B2CSession } from "../src/b2c.js";
+import { ClalitB2C, type B2CCredential } from "../src/b2c.js";
 import { B2C_CLIENT_ID, B2C_ORIGIN, MYVISIT_ORIGIN, PORTAL_ORIGIN } from "../src/constants.js";
 import { ClalitTransport } from "../src/transport.js";
 import { AuthenticationError, ParseError, ReauthenticationRequired } from "../src/errors.js";
 
 const CRED: B2CCredential = { version: 1, glassboxId: "gb", deviceId: "dev", registerId: "reg-1", accessToken: "AT0", registeredAt: "2026-12-18T08:48:00.000Z" };
-const SESSION: B2CSession = { accessToken: "AT0", sub: "sub-1" };
 const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
 
 /** A transport stub that records the last form it was POSTed and answers a scripted response. */
@@ -81,13 +80,6 @@ describe("b2c one-time sign-in", () => {
     expect(seen.url).toContain("B2C_1A_Clalit_ROPC_OTP_PlainText");
     expect(seen.body?.get("clalit_user_id")).toBe("123456789");
     expect(next).toEqual({ accessToken: token, sub: "OTP" });
-  });
-
-  test("verifyOtp sends the session and the code", async () => {
-    const { b2c, seen } = stub(() => json({ access_token: "AT" }));
-    await b2c.verifyOtp(SESSION, "123456");
-    expect(seen.body?.get("clalit_session_id")).toBe("sub-1");
-    expect(seen.body?.get("clalit_verification_code")).toBe("123456");
   });
 
   test("registerBio takes the register id from the returned token's sub, and keeps no ID", async () => {

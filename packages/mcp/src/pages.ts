@@ -79,7 +79,6 @@ const LENGTH_RADIOS = Object.entries(SESSION_LENGTHS)
   .map(([value, [label]]) => `<label><input type="radio" name="length" value="${value}"${value === DEFAULT_SESSION_LENGTH ? " checked" : ""}/>${escapeHtml(label)}</label>`)
   .join("");
 
-// The tools still read through the website session; a trusted device does not replace it yet.
 const LIMIT = "For now your assistant still reads through the website session, so when Clalit ends it you sign in again with the CAPTCHA and an SMS code.";
 
 /** Before a sign-in. How long it lasts is asked once it worked. */
@@ -132,7 +131,8 @@ function permanentOption(trustedSince: string | undefined): string {
 }
 
 /** Signed in: how to stay signed in, temporary or permanent. `trustedSince` is set once this computer is a trusted device. */
-export function statusPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined, now = Date.now()): string {
+export function statusPage(status: KeeperStatus, csrf: string, trustedSince: string | undefined): string {
+  const now = Date.now();
   const permanent = trustedSince !== undefined;
   const ends = !permanent && status.endsAt ? when(status.endsAt) : "when Clalit ends it";
   return layout(

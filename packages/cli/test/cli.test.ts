@@ -40,7 +40,8 @@ describe("login help (browser-only)", () => {
 
 describe("http-login pages", () => {
   test("escapeHtml and captcha page include CAPTCHA field", async () => {
-    const { escapeHtml, captchaPage, idPage, otpPage, errorPage } = await import("../src/http-login.js");
+    const { captchaPage, idPage, otpPage, errorPage } = await import("../src/http-login.js");
+    const { escapeHtml } = await import("../src/page.js");
     expect(escapeHtml("<x>")).toBe("&lt;x&gt;");
     expect(idPage("csrf-token")).toContain("Israeli ID");
     expect(idPage("csrf-token")).toContain('name="id"');
