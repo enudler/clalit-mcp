@@ -278,7 +278,8 @@ export class SessionManager {
         return;
       }
       log("permanent sign-in: this computer is registered");
-      if (signedIn) await this.#keepFor(SESSION_LENGTHS.max![1]);
+      // Read again: a website sign-in may have finished while Clalit checked the code.
+      if (this.keeper.status().state === "signed_in") await this.#keepFor(SESSION_LENGTHS.max![1]);
       else this.#login.start(id);
       redirectSeeOther(res, "./");
       return;
