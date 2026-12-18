@@ -59,7 +59,6 @@ export class SessionManager {
   #http: Server | undefined;
   readonly #permanent = new PermanentSignIn();
   #b2cTimer: ReturnType<typeof setInterval> | undefined;
-  /** The length picked on the sign-in page, applied once that sign-in works. */
   #pickedLength: string | undefined;
   readonly #login = new LoginPage({
     log,
@@ -231,10 +230,7 @@ export class SessionManager {
     redirectSeeOther(res, "./");
   }
 
-  /**
-   * Permanent sign-in setup. The tools still read through the website session, so when nobody is signed in
-   * the website sign-in follows at once, with the ID already given.
-   */
+  /** Permanent sign-in setup. The tools read through the website session, so when nobody is signed in that sign-in follows. */
   async #permanentStep(form: URLSearchParams, res: ServerResponse): Promise<void> {
     const signedIn = this.keeper.status().state === "signed_in";
     const step = form.get("step");

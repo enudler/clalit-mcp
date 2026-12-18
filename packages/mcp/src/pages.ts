@@ -81,7 +81,6 @@ const LENGTH_RADIOS = Object.entries(SESSION_LENGTHS)
 
 const LIMIT = "For now your assistant still reads through the website session, so when Clalit ends it you sign in again with the CAPTCHA and an SMS code.";
 
-/** Why nobody is signed in, when there is a reason worth saying. */
 function endedReason(status: KeeperStatus): string {
   if (status.state !== "expired") return "";
   return status.lastError === LENGTH_ENDED
@@ -89,10 +88,6 @@ function endedReason(status: KeeperStatus): string {
     : `Clalit ended the session at ${when(status.endedAt)}.`;
 }
 
-/**
- * The Temporary card. Signed out it signs in for the picked length; signed in it changes the end time,
- * or, when permanent sign-in is on, switches back to temporary.
- */
 function temporaryOption(csrf: string, now: number, state: "sign-in" | "current" | "switch"): string {
   const untils = Object.entries(SESSION_LENGTHS)
     .map(([value, [, ms]]) => `<span class="u-${value}">${value === "max" ? "Until Clalit ends it" : `Until ${escapeHtml(untilLabel(now + ms, now))}`}</span>`)
@@ -172,7 +167,6 @@ ${status.lastError ? `<p class="err">Last keep-alive error: ${escapeHtml(status.
   );
 }
 
-/** What follows the app's SMS code when nobody is signed in to the website yet. */
 const THEN_WEBSITE = " Then you sign in to the Clalit website: a CAPTCHA and one more SMS code.";
 
 /** Permanent setup, step 1: the app credentials. The password is never echoed back. */
