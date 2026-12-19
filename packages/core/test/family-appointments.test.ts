@@ -108,6 +108,21 @@ describe("appointments", () => {
     expect(parseVisits(`<div id="futureVisitsSection"><ul><li class="visit"><span class="noVisitsMessage">none</span></li></ul></div>`)).toEqual([]);
   });
 
+  test("the pharmacy hand-over is read from a redirect, or from the script a token-opened session gets", async () => {
+    const to = "https://myvisit.example/app#!/home?token=t";
+    const answers = [
+      new Response("", { status: 302, headers: { location: to } }),
+      new Response(`<script>window.location.href = '${to}';</script>`, { headers: { "content-type": "text/html" } }),
+    ];
+    for (const answer of answers) {
+      const p = portal();
+      const request = p.transport.request.bind(p.transport);
+      p.transport.request = ((input: string, init?: never) =>
+        new URL(input, PORTAL_ORIGIN).pathname === "/Zimunet/Pharmacy" ? Promise.resolve(answer) : request(input, init)) as typeof p.transport.request;
+      expect(await appointments(p).pharmacyHandover(undefined)).toBe(to);
+    }
+  });
+
   test("a preview sends no booking request", async () => {
     const p = portal();
     const result = await appointments(p).book("Kid", { kind: "family" }, booking, false);

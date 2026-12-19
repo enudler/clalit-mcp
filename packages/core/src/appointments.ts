@@ -445,9 +445,10 @@ export class ClalitAppointments {
     return this.family.run(member, async (selected) => {
       await this.#enter(selected);
       const res = await this.transport.request(PORTAL_ORIGIN + PHARMACY, { headers: { referer: PORTAL_ORIGIN + ZIMUNET_HOME } });
-      await res.arrayBuffer();
-      const location = res.headers.get("location");
-      if (res.status !== 302 || !location) throw new ParseError("NO_PHARMACY_HANDOVER", "The appointments application did not hand over to pharmacy booking.");
+      const body = await readText(res);
+      // A session opened from the app token gets the hand-over as a script redirect, not a 302.
+      const location = res.status === 302 ? res.headers.get("location") : /window\.location\.href\s*=\s*'([^']+)'/.exec(body)?.[1];
+      if (!location) throw new ParseError("NO_PHARMACY_HANDOVER", "The appointments application did not hand over to pharmacy booking.");
       return location;
     });
   }
