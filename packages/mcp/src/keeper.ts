@@ -40,6 +40,11 @@ export interface KeeperOptions {
   /** Between checks that a signed-in page still opens. */
   checkMs?: number;
   open?: (session: ClalitSession) => Promise<ClalitClient>;
+  /**
+   * Rebuilds a portal session headlessly from a trusted device (the B2C token), or returns undefined
+   * when there is no device. Lets the keeper heal the daily portal expiry without a human sign-in.
+   */
+  reestablish?: () => Promise<ClalitSession | undefined>;
   /** The chosen end time as saved, re-read before deciding it passed: another process may have changed it. */
   loadEndsAt?: () => Promise<number | undefined>;
   now?: () => number;
@@ -64,6 +69,7 @@ export class SessionKeeper {
   readonly #keepAliveMs: number;
   readonly #checkMs: number;
   readonly #open: (session: ClalitSession) => Promise<ClalitClient>;
+  readonly #reestablish: (() => Promise<ClalitSession | undefined>) | undefined;
   readonly #loadEndsAt: (() => Promise<number | undefined>) | undefined;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
@@ -83,6 +89,7 @@ export class SessionKeeper {
     this.#keepAliveMs = options.keepAliveMs ?? DEFAULT_KEEP_ALIVE_MS;
     this.#checkMs = options.checkMs ?? DEFAULT_CHECK_MS;
     this.#open = options.open ?? connect;
+    this.#reestablish = options.reestablish;
     this.#loadEndsAt = options.loadEndsAt;
     this.#now = options.now ?? Date.now;
     this.#log = options.log ?? ((line) => console.error(`[keeper] ${line}`));
@@ -119,6 +126,8 @@ export class SessionKeeper {
     await this.#serial(async () => {
       const session = await this.#store.load();
       if (!session) {
+        // No saved session, but a trusted device can open one headlessly.
+        if (await this.#heal()) return;
         this.#client = undefined;
         this.#set({ ...this.#ends(), state: this.#status.state === "expired" ? "expired" : "signed_out" });
         return;
@@ -146,6 +155,8 @@ export class SessionKeeper {
         // hiccup here keeps session.json and the client, as tick() does: the next round retries,
         // and a tool call meanwhile uses the client as it is.
         if (err instanceof ReauthenticationRequired) {
+          // Clalit ended the saved session; a trusted device reopens it with no human sign-in.
+          if (await this.#heal()) return;
           await this.#lost(err);
           return;
         }
@@ -189,6 +200,8 @@ export class SessionKeeper {
         delete this.#status.lastError;
       } catch (err) {
         if (err instanceof ReauthenticationRequired) {
+          // The portal ended the session (its daily expiry): reopen it from the trusted device.
+          if (await this.#heal()) return;
           await this.#lost(err);
           return;
         }
@@ -224,6 +237,14 @@ export class SessionKeeper {
     }
   }
 
+  /** Drops any live session and reopens one from the trusted device. Returns whether it worked. */
+  reestablishNow(): Promise<boolean> {
+    return this.#serial(async () => {
+      this.#client = undefined;
+      return this.#heal();
+    });
+  }
+
   /** Forgets the session here and in the store, as if nobody had signed in. */
   async signOut(): Promise<void> {
     await this.#serial(async () => {
@@ -250,6 +271,34 @@ export class SessionKeeper {
     await this.#store.save(await this.#client.exportSession());
   }
 
+  /**
+   * Reopens the session from the trusted device, when one is set up. Returns whether it worked. Keeps
+   * the chosen end time; only the portal cookies are replaced. Call inside #serial.
+   */
+  async #heal(): Promise<boolean> {
+    if (!this.#reestablish) return false;
+    // The device can reopen the portal session, but never past the length the person chose at sign-in.
+    if (await this.#pastEndNow()) return false;
+    try {
+      const session = await this.#reestablish();
+      if (!session) return false;
+      this.#client = await this.#open(session);
+      await this.#save();
+      this.#lastCheck = this.#now();
+      this.#set({
+        ...this.#ends(),
+        state: "signed_in",
+        signedInAt: session.authenticatedAt,
+        lastCheckedAt: new Date(this.#now()).toISOString(),
+      });
+      this.#log("portal session re-established headlessly from the trusted device");
+      return true;
+    } catch (err) {
+      this.#log(`headless re-establish failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
   async #lost(err: unknown): Promise<void> {
     const had = this.#client !== undefined || this.#status.state === "signed_in";
     this.#client = undefined;
@@ -274,9 +323,12 @@ export class SessionKeeper {
   }
 
   /** Keep-alive rounds, reloads and saves never overlap. */
-  #serial(fn: () => Promise<void>): Promise<void> {
+  #serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#busy.then(fn, fn);
-    this.#busy = run.catch(() => undefined);
+    this.#busy = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 }

@@ -4,7 +4,7 @@ import {
   ListToolsRequestSchema,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { ALL_RECORD_SOURCES, DOCUMENT_SOURCES, DOCUMENT_SOURCE_IDS, PACKAGE_VERSION, RECORD_SOURCE_IDS, openRef, signRef } from "@clalit/core";
+import { ALL_RECORD_SOURCES, DOCUMENT_SOURCES, DOCUMENT_SOURCE_IDS, PACKAGE_VERSION, RECORD_SOURCE_IDS, ReauthenticationRequired, openRef, signRef } from "@clalit/core";
 import {
   documentRefSchema,
   getDocumentTool,
@@ -31,8 +31,10 @@ import {
   refSchema,
   getClient,
   withClient,
+  recoverFromReauth,
 } from "./tools.js";
 import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool, pharmacyAllowed, writesAllowed } from "./appointment-tools.js";
+import { SignInRequired } from "./keeper.js";
 
 const instructions = (): string => [
   `Unofficial Clalit client: reads records${writesAllowed() ? ", and books or cancels appointments," : " and finds appointment slots"} for the signed-in person and their linked family members.`,
@@ -238,11 +240,25 @@ export function createMcpServer(extra?: ExtraTools): Server {
     tools: [...[...readerTools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })), ...appointmentTools()].map(forMember), ...(extra?.tools ?? [])],
   }));
 
+  const run = async (name: string, args: Record<string, unknown>): Promise<unknown> =>
+    (await extra?.call(name, args)) ?? (await callAppointmentTool(name, args)) ?? (await callReaderTool(name, args));
+
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = request.params.name;
     const args = request.params.arguments ?? {};
     try {
-      const result = (await extra?.call(name, args)) ?? (await callAppointmentTool(name, args)) ?? (await callReaderTool(name, args));
+      let result: unknown;
+      try {
+        result = await run(name, args);
+      } catch (err) {
+        // The portal ended the session mid-read: reopen it from the trusted device and retry once,
+        // so the daily expiry is invisible. Only retry when a device actually re-established a session.
+        if ((err instanceof ReauthenticationRequired || err instanceof SignInRequired) && (await recoverFromReauth())) {
+          result = await run(name, args);
+        } else {
+          throw err;
+        }
+      }
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };

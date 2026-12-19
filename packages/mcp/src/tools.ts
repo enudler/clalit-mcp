@@ -41,6 +41,20 @@ export function setGatewaySource(runner: (<T>(fn: (gateway: ClalitGateway) => Pr
 }
 
 /**
+ * Reopens the WebForms session headlessly from the trusted device after a read hit the portal's daily
+ * expiry, so the tool can be retried once without a human sign-in. The stdio server wires this in.
+ */
+let reauthRecovery: (() => Promise<boolean>) | undefined;
+
+export function setReauthRecovery(fn: (() => Promise<boolean>) | undefined): void {
+  reauthRecovery = fn;
+}
+
+export function recoverFromReauth(): Promise<boolean> {
+  return reauthRecovery ? reauthRecovery() : Promise.resolve(false);
+}
+
+/**
  * Runs `fn` through the headless gateway, or returns undefined to fall back to the WebForms client:
  * no gateway wired, no trusted device, a lapsed session, or any gateway/network error. A ported
  * reader calls this and falls back when it gets undefined.
