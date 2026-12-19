@@ -106,6 +106,28 @@ export class PermanentSignIn {
     });
   }
 
+  /**
+   * Mints a fresh token now and returns it, whatever its age. Opening or reopening the app gateway's
+   * server-side session is done by the refresh itself (a stale token gets "No active session"), so the
+   * gateway asks for this rather than reusing a token that may be valid yet session-less. Serialized with
+   * every other b2c.json writer, and it only replaces the credential it read, like refresh().
+   */
+  freshToken(): Promise<string> {
+    return this.#serial(async () => {
+      const cred = await this.#load();
+      if (!cred) throw new ReauthenticationRequired();
+      const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
+      try {
+        const next = await this.#b2c.refresh(cred);
+        if (await unchanged()) await this.#save(next);
+        return next.accessToken;
+      } catch (err) {
+        if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
+        throw err;
+      }
+    });
+  }
+
   /** Deletes the device credential from this computer; the registration stays on the Clalit account. */
   forget(): Promise<void> {
     this.cancel();

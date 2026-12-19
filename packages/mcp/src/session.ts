@@ -25,6 +25,8 @@ import { clearSession, loadB2C, loadSession, saveSession, sessionPath } from "@c
 import { SessionKeeper, SignInRequired, type KeeperStatus } from "./keeper.js";
 import { LoginPage } from "./login-page.js";
 import { CodeExpired, PermanentSignIn } from "./permanent.js";
+import { GatewaySession } from "./gateway-session.js";
+import type { ClalitGateway } from "@clalit/core";
 import {
   DEFAULT_SESSION_LENGTH,
   PAGE_HEADERS,
@@ -58,6 +60,7 @@ export class SessionManager {
   #server: Promise<string> | undefined;
   #http: Server | undefined;
   readonly #permanent = new PermanentSignIn();
+  readonly #gateway = new GatewaySession({ freshToken: () => this.#permanent.freshToken() });
   #b2cTimer: ReturnType<typeof setInterval> | undefined;
   #pickedLength: string | undefined;
   readonly #login = new LoginPage({
@@ -83,8 +86,14 @@ export class SessionManager {
 
   stop(): void {
     this.keeper.stop();
+    this.#gateway.stop();
     clearInterval(this.#b2cTimer);
     void this.#server?.then(() => this.#http?.close());
+  }
+
+  /** Runs fn with the headless app gateway, opening and keeping its session. Throws when no device is set up. */
+  useGateway<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T> {
+    return this.#gateway.use(fn);
   }
 
   /** Starts the sign-in page if it is not up yet and returns its link. */

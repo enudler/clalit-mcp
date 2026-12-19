@@ -2,7 +2,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.js";
 import { SessionManager } from "./session.js";
-import { setClientSource } from "./tools.js";
+import { setClientSource, setGatewaySource } from "./tools.js";
 
 const empty = { type: "object" as const, properties: {} };
 
@@ -11,6 +11,7 @@ export async function startSession(): Promise<SessionManager> {
   const session = new SessionManager();
   await session.start();
   setClientSource(() => session.client());
+  setGatewaySource((fn) => session.useGateway(fn));
   return session;
 }
 

@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ChangeResult, SlotTarget } from "@clalit/core";
 import { z } from "zod";
-import { getClient } from "./tools.js";
+import { getClient, gatewayAvailable, useGateway } from "./tools.js";
+import { SignInRequired } from "./keeper.js";
 
 export const MEMBER_PROPERTY = {
   type: "string",
@@ -275,17 +276,38 @@ const ALL_TOOLS: Tool[] = [
   },
 ];
 
+const FAMILY_GUIDANCE = "Pass a name as `member` to any other tool to act for that person.";
+
+/** The family roster through the headless gateway, or undefined to fall back to the WebForms scrape. */
+async function familyFromGateway(): Promise<{ data: Array<{ name: string }>; guidance: string } | undefined> {
+  if (!gatewayAvailable()) return undefined;
+  try {
+    const { body } = await useGateway((gateway) => gateway.family());
+    return { data: body.family.map((m) => ({ name: m.firstName })), guidance: FAMILY_GUIDANCE };
+  } catch (err) {
+    // No trusted device, or the gateway is down: let the WebForms session answer instead.
+    if (err instanceof SignInRequired) return undefined;
+    throw err;
+  }
+}
+
 /** Returns the result, or undefined when the name is not one of these tools. */
 export async function callAppointmentTool(name: string, raw: Record<string, unknown>): Promise<unknown | undefined> {
   if (!ALL_TOOLS.some((t) => t.name === name)) return undefined;
   if (WRITE_TOOLS.has(name) && !writesAllowed()) throw new Error("Booking and cancelling are turned off on this server (CLALIT_ALLOW_BOOKING=1 turns them on).");
   if (isPharmacy(name) && !pharmacyAllowed()) throw new Error("Pharmacy visits are turned off on this server (CLALIT_ALLOW_PHARMACY=1 turns them on).");
+  // The family roster reads headlessly through the app gateway when a trusted device is set up, so it
+  // works even after Clalit has ended the WebForms session. Falls back to the WebForms scrape otherwise.
+  if (name === "list_family_members") {
+    const fromGateway = await familyFromGateway();
+    if (fromGateway) return fromGateway;
+  }
   const client = await getClient();
   const appointments = client.appointments;
   const member = z.object(memberField).parse(raw).member;
   switch (name) {
     case "list_family_members":
-      return { data: (await client.familyMembers()).map(({ name }) => ({ name })), guidance: "Pass a name as `member` to any other tool to act for that person." };
+      return { data: (await client.familyMembers()).map(({ name }) => ({ name })), guidance: FAMILY_GUIDANCE };
     case "list_appointments":
       return { data: await appointments.list(member) };
     case "list_specializations":

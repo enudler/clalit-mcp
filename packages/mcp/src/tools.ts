@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, type ClalitClient } from "@clalit/core";
+import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, type ClalitClient, type ClalitGateway } from "@clalit/core";
 import { loadSession } from "@clalit/cli/store";
 import { z } from "zod";
 
@@ -27,6 +27,26 @@ let clientSource: () => Promise<ClalitClient> = clientFromSessionFile;
 
 export function setClientSource(source: () => Promise<ClalitClient>): void {
   clientSource = source;
+}
+
+/**
+ * The headless app-gateway, when a trusted device is set up. The stdio server supplies a runner that
+ * opens and keeps the gateway session (gateway-session.ts); off by default, so ported readers fall back
+ * to the WebForms client. `undefined` means no gateway is wired at all.
+ */
+let gatewayRunner: (<T>(fn: (gateway: ClalitGateway) => Promise<T>) => Promise<T>) | undefined;
+
+export function setGatewaySource(runner: (<T>(fn: (gateway: ClalitGateway) => Promise<T>) => Promise<T>) | undefined): void {
+  gatewayRunner = runner;
+}
+
+export function gatewayAvailable(): boolean {
+  return gatewayRunner !== undefined;
+}
+
+export function useGateway<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T> {
+  if (!gatewayRunner) throw new Error("The app gateway is not available on this server.");
+  return gatewayRunner(fn);
 }
 
 const selectedClient = new AsyncLocalStorage<ClalitClient>();

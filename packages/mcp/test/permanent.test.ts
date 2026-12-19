@@ -181,3 +181,29 @@ describe("permanent sign-in upkeep", () => {
     expect(stored()).toBeUndefined();
   });
 });
+
+describe("freshToken (opens the gateway session)", () => {
+  test("refreshes even a young token and returns the rolled access token", async () => {
+    const s = setup({ saved: cred(token(1 * HOUR)), refresh: async () => cred("ATfresh") });
+    const t = await s.permanent.freshToken();
+    expect(s.b2c.refresh).toHaveBeenCalledTimes(1);
+    expect(t).toBe("ATfresh");
+    expect(s.stored()?.accessToken).toBe("ATfresh");
+  });
+
+  test("no trusted device means sign in again", async () => {
+    const s = setup();
+    await expect(s.permanent.freshToken()).rejects.toBeInstanceOf(ReauthenticationRequired);
+  });
+
+  test("a revoked device is dropped and surfaced", async () => {
+    const s = setup({
+      saved: cred(),
+      refresh: async () => {
+        throw new ReauthenticationRequired();
+      },
+    });
+    await expect(s.permanent.freshToken()).rejects.toBeInstanceOf(ReauthenticationRequired);
+    expect(s.stored()).toBeUndefined();
+  });
+});
