@@ -97,6 +97,11 @@ export class SessionManager {
     return this.#gateway.use(fn);
   }
 
+  /** True when a trusted device is set up, so sign-out leaves reads able to reconnect on their own. */
+  hasDevice(): Promise<boolean> {
+    return this.#permanent.registered().then(Boolean);
+  }
+
   /**
    * A fresh WebForms session from the trusted device (B2C token → `id_token` → portal cookies), or
    * undefined when there is no device or the portal/token refuses — the caller then asks for sign-in.
