@@ -18,7 +18,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { ReauthenticationRequired } from "@clalit/core";
+import { ReauthenticationRequired, establishSession, type ClalitSession } from "@clalit/core";
 import { isLoopbackHost } from "@clalit/cli/http-login";
 import { redirectSeeOther } from "@clalit/cli/page";
 import { clearSession, loadB2C, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
@@ -52,6 +52,7 @@ export class SessionManager {
   readonly keeper = new SessionKeeper({
     store: { load: loadSession, save: saveSession, clear: clearSession },
     loadEndsAt,
+    reestablish: () => this.#reestablish(),
   });
   readonly #csrf = randomBytes(16).toString("hex");
   readonly #host = process.env.CLALIT_LOGIN_HOST || "127.0.0.1";
@@ -94,6 +95,25 @@ export class SessionManager {
   /** Runs fn with the headless app gateway, opening and keeping its session. Throws when no device is set up. */
   useGateway<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T> {
     return this.#gateway.use(fn);
+  }
+
+  /** True when a trusted device is set up, so sign-out leaves reads able to reconnect on their own. */
+  hasDevice(): Promise<boolean> {
+    return this.#permanent.registered().then(Boolean);
+  }
+
+  /**
+   * A fresh WebForms session from the trusted device (B2C token → `id_token` → portal cookies), or
+   * undefined when there is no device or the portal/token refuses — the caller then asks for sign-in.
+   */
+  async #reestablish(): Promise<ClalitSession | undefined> {
+    try {
+      return await establishSession(await this.#permanent.freshToken());
+    } catch (err) {
+      if (err instanceof ReauthenticationRequired) return undefined;
+      log(`headless session re-establish failed: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
   }
 
   /** Starts the sign-in page if it is not up yet and returns its link. */

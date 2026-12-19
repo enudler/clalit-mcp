@@ -71,6 +71,25 @@ A 404 instead returns a bare `{ statusCode, message }` (wrong path/method).
   `familyonlinedoctor/DisplayOnlineFamilyDoctor`
 - Most `messageRequestBody` field names per endpoint are captured in scratch notes.
 
+## Headless portal session from the B2C token (the real non-stop fix)
+The records data (diagnoses, sensitivities, vaccinations, blood type, medications) has **no** gateway
+endpoint — the app gets it from an e-services WebView page via `postMessage`. And the gateway data reads
+carry no member id; member selection is server-side state via `familydata/updateactiveuser`, which did not
+switch on a headless Bearer-only token. So per-endpoint gateway porting is a dead end for most readers.
+
+The app authenticates its e-services WebViews by sending the B2C token as an HTTP request header
+**`id_token: <token>`** to the portal URL; the portal validates it and sets the WebForms session cookies
+(`.ONLINEAUTH`, `ASP.NET_SessionId`, …), then posts back `SESSION_SUCCESS`. Validated live from the
+homelab: `GET /OnlineWeb/Services/Labs/LabsTestList.aspx` with only the `id_token` header, from a clean
+jar, returns the authenticated page and sets the session; subsequent reads work with the cookies alone.
+Reads through such a session returned real records (blood type, 11 vaccinations, a sensitivity).
+
+So the daily CAPTCHA/SMS is removed without porting any endpoint: when the portal ends the session, mint a
+fresh B2C token (the trusted device, headless) and re-establish via the `id_token` header. **Every existing
+reader then works non-stop, records included.** This is `core/establish.ts` + the keeper's self-heal.
+Needs `/OnlineWeb/Services/...` (a service page); `RefreshSession.aspx` and `/` do not trigger the exchange.
+Only auth is the token — no cookie injection, no prior interactive login, no gateway exchange endpoint.
+
 ## Still to find
 Records/diagnoses, vaccinations, sensitivities, documents/visit-summary lists did not
 surface as literal endpoint strings; their thunks build paths differently — trace

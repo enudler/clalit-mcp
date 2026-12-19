@@ -2,7 +2,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.js";
 import { SessionManager } from "./session.js";
-import { setClientSource, setGatewaySource } from "./tools.js";
+import { setClientSource, setGatewaySource, setReauthRecovery } from "./tools.js";
 
 const empty = { type: "object" as const, properties: {} };
 
@@ -12,6 +12,7 @@ export async function startSession(): Promise<SessionManager> {
   await session.start();
   setClientSource(() => session.client());
   setGatewaySource((fn) => session.useGateway(fn));
+  setReauthRecovery(() => session.keeper.reestablishNow());
   return session;
 }
 
@@ -48,8 +49,14 @@ export function createSessionServer(session: SessionManager): Server {
       }
       if (name === "clalit_session_status") return session.status();
       if (name === "clalit_logout") {
+        const hadDevice = await session.hasDevice();
         await session.signOut();
-        return { state: "signed_out", message: "Signed out; the saved session is gone." };
+        return {
+          state: "signed_out",
+          message: hadDevice
+            ? "Signed out; the saved session is gone. A trusted device is still set up, so the next request reconnects on its own. To fully disconnect, forget this computer on the sign-in page."
+            : "Signed out; the saved session is gone.",
+        };
       }
       return undefined;
     },

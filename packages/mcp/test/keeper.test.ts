@@ -248,3 +248,66 @@ describe("SessionKeeper keeps the session on anything but a sign-in demand", () 
     expect(keeper.status().lastError).toBe("bad cookie jar");
   });
 });
+
+describe("SessionKeeper headless re-establish (trusted device)", () => {
+  test("no saved session: a trusted device opens one with no sign-in", async () => {
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store: fakeStore(), open: async () => fakeClient(), reestablish, log: () => undefined });
+    await keeper.reload();
+    expect(reestablish).toHaveBeenCalledOnce();
+    expect(keeper.status().state).toBe("signed_in");
+    expect(await keeper.use(async () => 7)).toBe(7);
+  });
+
+  test("portal ends the session: the device reopens it instead of expiring", async () => {
+    const store = fakeStore(session);
+    const client = fakeClient({ refreshSession: vi.fn(async () => { throw new ReauthenticationRequired(302); }) });
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store, open: async () => client, reestablish, log: () => undefined });
+    await keeper.reload();
+    await keeper.tick();
+    expect(reestablish).toHaveBeenCalledOnce();
+    expect(keeper.status().state).toBe("signed_in");
+    expect(store.clear).not.toHaveBeenCalled();
+  });
+
+  test("no trusted device (reestablish returns undefined): still expires and asks for sign-in", async () => {
+    const client = fakeClient({ checkSession: vi.fn(async () => { throw new ReauthenticationRequired(302); }) });
+    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => client, reestablish: async () => undefined, log: () => undefined });
+    await keeper.reload();
+    expect(keeper.status().state).toBe("expired");
+    await expect(keeper.use(async () => 1)).rejects.toBeInstanceOf(SignInRequired);
+  });
+
+  test("never reopens past the chosen session length", async () => {
+    let now = 0;
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store: fakeStore(), open: async () => fakeClient(), reestablish, now: () => now, log: () => undefined });
+    keeper.setEndsAt(1000);
+    now = 2000;
+    await keeper.reload();
+    expect(reestablish).not.toHaveBeenCalled();
+    expect(keeper.status().state).not.toBe("signed_in");
+  });
+
+  test("reestablishNow reopens on demand (the retry after a mid-read expiry)", async () => {
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store: fakeStore(), open: async () => fakeClient(), reestablish, log: () => undefined });
+    expect(await keeper.reestablishNow()).toBe(true);
+    expect(keeper.status().state).toBe("signed_in");
+  });
+
+  test("after the length runs out, neither a tool call nor reestablishNow reopens it", async () => {
+    let now = 0;
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => fakeClient(), reestablish, now: () => now, log: () => undefined });
+    keeper.setEndsAt(1000);
+    await keeper.reload();
+    now = 1000;
+    await keeper.tick();
+    expect(keeper.status()).toMatchObject({ state: "expired", lastError: LENGTH_ENDED });
+    await expect(keeper.use(async () => 1)).rejects.toBeInstanceOf(SignInRequired);
+    expect(await keeper.reestablishNow()).toBe(false);
+    expect(reestablish).not.toHaveBeenCalled();
+  });
+});
