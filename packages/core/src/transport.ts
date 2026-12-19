@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Cookie, CookieJar, type SerializedCookieJar } from "tough-cookie";
 import {
   ALLOWED_ORIGINS,
+  APIM_ORIGIN,
   B2C_ORIGIN,
   COOKIELESS_ORIGINS,
   DEFAULT_IDLE_TTL_MS,
@@ -42,6 +43,8 @@ export interface TransportRequestInit extends RequestInit {
   pharmacyBooking?: boolean;
   /** Lets this one request go to the B2C sign-in host (permanent sign-in), which nothing else may reach. */
   b2c?: boolean;
+  /** Lets this one request go to the app data gateway (APIM), which nothing else may reach. */
+  gateway?: boolean;
 }
 
 /** Browser / Playwright cookie shape (values never logged). */
@@ -64,19 +67,20 @@ function originOf(url: string): string {
   return new URL(url).origin;
 }
 
-function assertAllowed(url: string, pharmacyBooking = false, b2c = false): void {
+function assertAllowed(url: string, pharmacyBooking = false, b2c = false, gateway = false): void {
   const origin = originOf(url);
   const allowed =
     ALLOWED_ORIGINS.has(origin) ||
     (pharmacyBooking && COOKIELESS_ORIGINS.has(origin)) ||
-    (b2c && origin === B2C_ORIGIN);
+    (b2c && origin === B2C_ORIGIN) ||
+    (gateway && origin === APIM_ORIGIN);
   if (!allowed) {
     throw new ClalitError("ORIGIN_NOT_ALLOWED", "Request target is outside the Clalit allowlist.");
   }
 }
 
 function noCookies(origin: string): boolean {
-  return COOKIELESS_ORIGINS.has(origin) || origin === B2C_ORIGIN;
+  return COOKIELESS_ORIGINS.has(origin) || origin === B2C_ORIGIN || origin === APIM_ORIGIN;
 }
 
 function isRedirectStatus(status: number): boolean {
@@ -286,7 +290,7 @@ export class ClalitTransport {
   async request(input: string | URL, init: TransportRequestInit = {}): Promise<Response> {
     const run = async (): Promise<Response> => {
       const url = String(input);
-      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking, init.b2c);
+      assertAllowed(url.startsWith("http") ? url : PORTAL_ORIGIN + url, init.pharmacyBooking, init.b2c, init.gateway);
       const absolute = url.startsWith("http") ? url : PORTAL_ORIGIN + url;
 
       const gap = this.#minGapMs - (this.#now() - this.#lastRequestAt);
@@ -322,7 +326,9 @@ export class ClalitTransport {
           if (looksLikeBotChallenge(peek, response.status)) {
             throw new UpstreamError("BOT_CHALLENGE", response.status);
           }
-          throw new ReauthenticationRequired(response.status);
+          // The gateway's 401 ("No active session found") is a headless reopen, not a human
+          // sign-in: hand the status to the caller, which refreshes the token and reauths.
+          if (!init.gateway) throw new ReauthenticationRequired(response.status);
         }
 
         if (!init.allowLoginHtml) {

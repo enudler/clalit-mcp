@@ -1,0 +1,80 @@
+# App data gateway (APIM) — reverse-engineering + live validation
+
+From the Clalit Android app (`clalit.android`, React Native / Hermes bytecode),
+decompiled 2026-12-19, then probed live from the homelab against the real account.
+Public constants only; no secret, ID, or token is recorded here.
+
+## Why this matters
+The MCP tools today read through the WebForms website session, which Clalit ends
+after ~a day, forcing a fresh CAPTCHA + SMS. The app's data gateway is reached with
+**only the B2C Bearer token** the permanent sign-in already mints and refreshes
+headlessly. Moving the reads here removes the daily human sign-in entirely.
+
+## Client (validated live 2026-12-19)
+- Base URL: `https://apimprod-cloud.clalit.co.il/` (`APIM_BASE_URL`)
+- Auth: **`Authorization: Bearer <B2C access token>` only.** No subscription key,
+  no `Ocp-Apim-*`, no per-call device header. The request interceptor adds nothing
+  but `Authorization` + `Content-Type: application/json`.
+- App config constants: `APPLICATION_ID` `42`, `PRODUCT_VERSION` `32`,
+  B2C scope/client = the public client guid already in `constants.ts`.
+
+## Session lifecycle (the key finding)
+The gateway keeps a **server-side session with a short TTL**, separate from the JWT:
+- A **freshly minted** B2C token (bio-verify = the repo's `refresh()`, policy
+  `B2C_1A_Clalit_ROPC_BIO_PlainText`) **opens the gateway session**. Data calls then
+  return 200.
+- A stale token (session already timed out) returns **HTTP 401 `"No active session found"`**
+  on data endpoints, even though the JWT itself is still valid (<24h) and
+  `oauth/login/keepalive` still returns 200 for it. Keepalive alone does NOT open a
+  session; it only extends an open one.
+- `POST oauth/login/keepalive` (no body) → `{messageResponseBody:{operationSuccess}}`,
+  the app calls it periodically. `POST oauth/login/logout` ends it.
+
+Implication for the keeper: open = `refresh()` then immediately make one authed call;
+keep warm with `keepalive` on an interval well inside the TTL (TTL not yet measured —
+the WebForms one is ~10 min; measure before trusting a number).
+
+## Envelope
+Request: `{ messageRequestHeader: { requestId, requestDateTime }, messageRequestBody: {...} }`
+Response: `{ messageResponseHeader: { requestId, statusCode, statusDesc, fromCache },
+            messageResponseBody: {...} }`
+A 404 instead returns a bare `{ statusCode, message }` (wrong path/method).
+
+## Validated endpoints (live 200, shapes confirmed)
+- `familydata` → `messageResponseBody.family[]`: `{isParent, clientId, dedicatedID,
+  firstName, lastName, birthDate, age, sex, active, avatar, appRoles[], clinicCode,
+  doctorProfessionDesc, cityName, emailAddress, ...}` plus `loginClientId`. Replaces
+  the WebForms family-tab scraping with structured data.
+- `clinicresults` (body `{resultsAmount:N}`) → `messageResponseBody.orders[]` +
+  `activeClientId`. Returned 0 orders in the probe — likely needs the active member
+  set first (see `familydata/updateactiveuser`) or a different `resultsAmount`; confirm.
+
+## Endpoint map (literal paths in the bundle; POST unless noted)
+- Session: `oauth/login/keepalive`, `oauth/login/logout`, `administration/ping` (GET, public)
+- Labs/results: `clinicresults`, `labresultsgeneticsitem` (orderNo, orderDateTime),
+  `imagingdocument` (instituteAtdCode, imgProcedureID, requestDate)
+- Requests/approvals: `approvalsandsummaries`, `medicalapprovalletter`,
+  `medicalprescriptions/ValidPrescriptionsForPatient`,
+  `medicalrequests/AltorInquiries/{prescriptions,referals,CertificatesAndSummaries}`
+  (the `/AltorInquiries/prescriptions` POST gave 404 in the probe — recheck method/body)
+- Referrals: `medicalreferrals/LabTestsReferrals` (GET seen too), `medicalreferrals/medicalReferralLetter`
+- Hospitals: `hospitals/hospitals/{hospitals,hospitalData,hospitalDepartments}`,
+  `hospitals/visitedDepartments/visitedDepartments`, `hospitalization/getHospAndUnitData`,
+  `hospitalletters/{MedicalApprovalPDF,SummaryLetterPDF}`, `surgery/SurgeryAppointmentPDF`
+- Appointments: `zimunet/mydoctor/{AvailableQueues,createvisit,updatevisit,cancelvisit,clinicdetails}`,
+  `zimunet/myclinic`, `zimunetpro/myprodoctor/{patientvisits,professionalservices}`,
+  `zimuntorim/{availablequeues,createvisit,diaries}`,
+  `zimuntorimhospital/{ClinicAvailableQueues,ClinicsForReturnVisit,createvisit,updateVisit,cancelvisit}`
+- Family/home: `familydata`, `familydata/updateactiveuser`, `healthmanagerv6/getcards`,
+  `familyonlinedoctor/DisplayOnlineFamilyDoctor`
+- Most `messageRequestBody` field names per endpoint are captured in scratch notes.
+
+## Still to find
+Records/diagnoses, vaccinations, sensitivities, documents/visit-summary lists did not
+surface as literal endpoint strings; their thunks build paths differently — trace
+`getMedicalRequests`, `medicalRecords`, `diagnoses` in the bundle.
+
+## How probing was done
+Decompile: `hbc-decompiler` on `assets/index.android.bundle` (Hermes v96). Live probe:
+inside the `clalit-mcp` container on VM 100, importing the repo's `ClalitB2C.refresh`
+to mint a fresh token, then `fetch` to the gateway; shapes/counts printed, never values.

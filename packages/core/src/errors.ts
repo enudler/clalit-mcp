@@ -112,6 +112,16 @@ export class ParseError extends ClalitError {
   }
 }
 
+/**
+ * The app data gateway has no open session for this token (HTTP 401 "No active session found").
+ * Recoverable headlessly: refresh the B2C token, which reopens the session. Not a human sign-in.
+ */
+export class GatewaySessionExpired extends ClalitError {
+  constructor(status = 401) {
+    super("GATEWAY_SESSION_EXPIRED", "The app gateway session expired; refresh the device token to reopen it.", status);
+  }
+}
+
 export class OwnerScopeError extends ClalitError {
   constructor(message = "Refusing to follow a family/linked-member switch. Own-record only.") {
     super("OWNER_SCOPE", message);

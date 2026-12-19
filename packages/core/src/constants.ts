@@ -22,6 +22,13 @@ export const B2C_POLICIES = {
 export const b2cTokenUrl = (policy: string): string => `${B2C_ORIGIN}/${B2C_TENANT}/${policy}/oauth2/v2.0/token`;
 
 /**
+ * The app's data gateway (Azure APIM). Reached only by a request that sets the `gateway` flag, and
+ * cookieless like B2C: it authenticates with the B2C Bearer token alone (no subscription key), so its
+ * cookies have no place in the portal jar. See docs/GATEWAY-NOTES.md.
+ */
+export const APIM_ORIGIN = "https://apimprod-cloud.clalit.co.il";
+
+/**
  * The pharmacy booking hosts. Only a request that names itself as pharmacy booking reaches them, and they
  * get no cookies and keep none: theirs are set for all of clalit.co.il and would ride along to the portal.
  */
