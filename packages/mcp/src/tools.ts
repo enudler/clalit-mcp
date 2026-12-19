@@ -40,13 +40,19 @@ export function setGatewaySource(runner: (<T>(fn: (gateway: ClalitGateway) => Pr
   gatewayRunner = runner;
 }
 
-export function gatewayAvailable(): boolean {
-  return gatewayRunner !== undefined;
-}
-
-export function useGateway<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T> {
-  if (!gatewayRunner) throw new Error("The app gateway is not available on this server.");
-  return gatewayRunner(fn);
+/**
+ * Runs `fn` through the headless gateway, or returns undefined to fall back to the WebForms client:
+ * no gateway wired, no trusted device, a lapsed session, or any gateway/network error. A ported
+ * reader calls this and falls back when it gets undefined.
+ */
+export async function tryGateway<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T | undefined> {
+  if (!gatewayRunner) return undefined;
+  try {
+    return await gatewayRunner(fn);
+  } catch (err) {
+    console.error(`[clalit-mcp] gateway read failed, using WebForms: ${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
+  }
 }
 
 const selectedClient = new AsyncLocalStorage<ClalitClient>();

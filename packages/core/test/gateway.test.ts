@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ClalitGateway } from "../src/gateway.js";
 import { ClalitTransport } from "../src/transport.js";
-import { GatewaySessionExpired, ParseError } from "../src/errors.js";
+import { GatewaySessionExpired, ParseError, ReauthenticationRequired } from "../src/errors.js";
 
 /** A transport stub that records the request and answers a scripted response. */
 function stub(answer: (url: string, init: { body?: string; headers?: Record<string, string> }) => Response) {
@@ -46,8 +46,10 @@ describe("gateway envelope", () => {
 });
 
 describe("gateway failures", () => {
-  test("401 'No active session' is a headless reopen, not a human sign-in", async () => {
-    const { gw } = stub(() => new Response('"No active session found"', { status: 401, headers: { "content-type": "application/json" } }));
+  test("the transport's 401/403 ReauthenticationRequired becomes a headless GatewaySessionExpired", async () => {
+    const { gw } = stub(() => {
+      throw new ReauthenticationRequired(401);
+    });
     await expect(gw.family()).rejects.toBeInstanceOf(GatewaySessionExpired);
   });
 

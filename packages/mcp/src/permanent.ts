@@ -92,40 +92,40 @@ export class PermanentSignIn {
     return this.#serial(async () => {
       const cred = await this.#load();
       if (!cred || this.#now() - tokenIssuedAt(cred) < REFRESH_AFTER_MS) return;
-      // Another server process may have rolled or forgotten it meanwhile: only replace what was read.
-      // ponytail: if two processes refresh at once and B2C refuses the rolled-away token, the loser can clear
-      // the file just before the winner saves; a cross-process file lock if that ever shows up.
-      const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
-      try {
-        const next = await this.#b2c.refresh(cred);
-        if (await unchanged()) await this.#save(next);
-      } catch (err) {
-        if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
-        throw err;
-      }
+      await this.#roll(cred);
     });
   }
 
   /**
    * Mints a fresh token now and returns it, whatever its age. Opening or reopening the app gateway's
    * server-side session is done by the refresh itself (a stale token gets "No active session"), so the
-   * gateway asks for this rather than reusing a token that may be valid yet session-less. Serialized with
-   * every other b2c.json writer, and it only replaces the credential it read, like refresh().
+   * gateway asks for this rather than reusing a token that may be valid yet session-less.
    */
   freshToken(): Promise<string> {
     return this.#serial(async () => {
       const cred = await this.#load();
       if (!cred) throw new ReauthenticationRequired();
-      const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
-      try {
-        const next = await this.#b2c.refresh(cred);
-        if (await unchanged()) await this.#save(next);
-        return next.accessToken;
-      } catch (err) {
-        if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
-        throw err;
-      }
+      return (await this.#roll(cred)).accessToken;
     });
+  }
+
+  /**
+   * Refreshes `cred` and returns the new credential, replacing only the credential it read: another
+   * server process may have rolled or forgotten it meanwhile. A device Clalit refuses is dropped, so
+   * the page offers setup again. Call inside #serial.
+   * ponytail: if two processes refresh at once and B2C refuses the rolled-away token, the loser can clear
+   * the file just before the winner saves; a cross-process file lock if that ever shows up.
+   */
+  async #roll(cred: B2CCredential): Promise<B2CCredential> {
+    const unchanged = async () => (await this.#load())?.accessToken === cred.accessToken;
+    try {
+      const next = await this.#b2c.refresh(cred);
+      if (await unchanged()) await this.#save(next);
+      return next;
+    } catch (err) {
+      if (err instanceof ReauthenticationRequired && (await unchanged())) await this.#clear();
+      throw err;
+    }
   }
 
   /** Deletes the device credential from this computer; the registration stays on the Clalit account. */

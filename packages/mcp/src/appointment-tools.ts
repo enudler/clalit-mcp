@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ChangeResult, SlotTarget } from "@clalit/core";
 import { z } from "zod";
-import { getClient, gatewayAvailable, useGateway } from "./tools.js";
+import { getClient, tryGateway } from "./tools.js";
 
 export const MEMBER_PROPERTY = {
   type: "string",
@@ -279,19 +279,13 @@ const FAMILY_GUIDANCE = "Pass a name as `member` to any other tool to act for th
 
 /** The family roster through the headless gateway, or undefined to fall back to the WebForms scrape. */
 async function familyFromGateway(): Promise<{ data: Array<{ name: string }>; guidance: string } | undefined> {
-  if (!gatewayAvailable()) return undefined;
-  try {
-    const { body } = await useGateway((gateway) => gateway.family());
-    const members = body.family ?? [];
-    // Match the WebForms tabs this falls back to: they exist only when the account has linked members,
-    // and then include the signed-in person; a solo account has no roster. So drop a lone self.
-    const roster = members.length > 1 ? members : [];
-    return { data: roster.map((m) => ({ name: m.firstName })), guidance: FAMILY_GUIDANCE };
-  } catch (err) {
-    // No trusted device, a lapsed session, or any gateway/B2C/network trouble: let WebForms answer.
-    console.error(`[clalit-mcp] family via gateway failed, using WebForms: ${err instanceof Error ? err.message : String(err)}`);
-    return undefined;
-  }
+  const result = await tryGateway((gateway) => gateway.family());
+  if (!result) return undefined;
+  const members = result.body.family ?? [];
+  // Match the WebForms tabs this falls back to: they exist only when the account has linked members,
+  // and then include the signed-in person; a solo account has no roster. So drop a lone self.
+  const roster = members.length > 1 ? members : [];
+  return { data: roster.map((m) => ({ name: m.firstName })), guidance: FAMILY_GUIDANCE };
 }
 
 /** Returns the result, or undefined when the name is not one of these tools. */

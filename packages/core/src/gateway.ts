@@ -8,7 +8,7 @@
  * found" — recoverable by refreshing the token, with no CAPTCHA or SMS.
  */
 import { APIM_ORIGIN } from "./constants.js";
-import { GatewaySessionExpired, ParseError, UpstreamError } from "./errors.js";
+import { GatewaySessionExpired, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import { readText, type ClalitTransport } from "./transport.js";
 
 /** The gateway envelope's response header. `statusCode` 0 is success; non-zero is a handled condition. */
@@ -65,18 +65,25 @@ export class ClalitGateway {
       messageRequestHeader: { requestId: "v1", requestDateTime: new Date().toISOString() },
       messageRequestBody: body,
     };
-    const res = await this.transport.request(`${APIM_ORIGIN}/${path}`, {
-      gateway: true,
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${this.#token}`,
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify(envelope),
-    });
+    let res: Response;
+    try {
+      res = await this.transport.request(`${APIM_ORIGIN}/${path}`, {
+        gateway: true,
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.#token}`,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify(envelope),
+      });
+    } catch (err) {
+      // The transport reads a 401/403 as the WebForms session's; for the gateway it means the
+      // server-side session lapsed, which a token refresh reopens headlessly.
+      if (err instanceof ReauthenticationRequired) throw new GatewaySessionExpired(err.status);
+      throw err;
+    }
     const raw = await readText(res);
-    if (res.status === 401) throw new GatewaySessionExpired(res.status);
     if (!res.ok) throw new UpstreamError("UPSTREAM_ERROR", res.status);
     let parsed: unknown;
     try {

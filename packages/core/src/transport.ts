@@ -326,9 +326,7 @@ export class ClalitTransport {
           if (looksLikeBotChallenge(peek, response.status)) {
             throw new UpstreamError("BOT_CHALLENGE", response.status);
           }
-          // The gateway's 401 ("No active session found") is a headless reopen, not a human
-          // sign-in: hand the status to the caller, which refreshes the token and reauths.
-          if (!init.gateway) throw new ReauthenticationRequired(response.status);
+          throw new ReauthenticationRequired(response.status);
         }
 
         if (!init.allowLoginHtml) {
