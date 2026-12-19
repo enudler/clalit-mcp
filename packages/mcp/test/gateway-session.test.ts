@@ -8,10 +8,10 @@ function setup(opts: { freshToken?: () => Promise<string>; call?: (n: number) =>
   let tokens = 0;
   const freshToken = opts.freshToken ?? (async () => `AT${++tokens}`);
   let calls = 0;
+  let currentToken = "";
   const gateway = {
-    token: "",
     setToken(t: string) {
-      this.token = t;
+      currentToken = t;
     },
     family: vi.fn(async () => {
       calls += 1;
@@ -20,13 +20,13 @@ function setup(opts: { freshToken?: () => Promise<string>; call?: (n: number) =>
       return { header: { requestId: "r", statusCode: 0, statusDesc: "", fromCache: false }, body: { loginClientId: "c", family: [] } };
     }),
     keepalive: vi.fn(async () => ({ header: {}, body: { operationSuccess: true } })),
-  } as unknown as ClalitGateway & { token: string };
+  } as unknown as ClalitGateway;
   const makeGateway = vi.fn((t: string) => {
-    gateway.token = t;
+    currentToken = t;
     return gateway;
   });
   const session = new GatewaySession({ freshToken: () => freshToken(), makeGateway, keepAliveMs: 10 ** 9 });
-  return { session, gateway, makeGateway, mintedTokens: () => tokens };
+  return { session, gateway, makeGateway, mintedTokens: () => tokens, token: () => currentToken };
 }
 
 describe("gateway session", () => {
@@ -35,7 +35,7 @@ describe("gateway session", () => {
     await Promise.all([s.session.use((g) => g.family()), s.session.use((g) => g.family()), s.session.use((g) => g.family())]);
     expect(s.makeGateway).toHaveBeenCalledTimes(1);
     expect(s.mintedTokens()).toBe(1);
-    expect(s.gateway.token).toBe("AT1");
+    expect(s.token()).toBe("AT1");
   });
 
   test("reuses the open session across later calls without re-minting", async () => {
@@ -51,6 +51,14 @@ describe("gateway session", () => {
     const res = await s.session.use((g) => g.family());
     expect(res.header.statusCode).toBe(0);
     expect(s.mintedTokens()).toBe(2); // open + reopen
+  });
+
+  test("reset drops the open session so the next use mints a new token", async () => {
+    const s = setup();
+    await s.session.use((g) => g.family());
+    s.session.reset();
+    await s.session.use((g) => g.family());
+    expect(s.mintedTokens()).toBe(2);
   });
 
   test("no trusted device surfaces as SignInRequired, so the caller can fall back", async () => {

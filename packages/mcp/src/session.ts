@@ -115,6 +115,9 @@ export class SessionManager {
     await this.keeper.signOut();
     await unlink(limitPath()).catch(() => undefined);
     this.#permanent.cancel();
+    // Drop the headless gateway too: stop its keepalive and its in-memory token. A kept trusted device
+    // can reopen it on the next deliberate read, as "sign out keeps the trusted device" intends.
+    this.#gateway.reset();
   }
 
   /** The signed-in client, or an error that carries the sign-in link. */
@@ -231,6 +234,8 @@ export class SessionManager {
         return;
       }
       await this.#permanent.forget();
+      // The device is gone, so the headless gateway must stop: drop its session, token and keepalive.
+      this.#gateway.reset();
       await this.#keepFor(length[1]);
     } else if (path === "/permanent") {
       await this.#permanentStep(form, res);

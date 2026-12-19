@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { ClalitClient } from "@clalit/core";
+import type { ClalitClient, ClalitGateway } from "@clalit/core";
 import { appointmentTools, callAppointmentTool } from "../src/appointment-tools.js";
-import { setClientSource } from "../src/tools.js";
+import { setClientSource, setGatewaySource } from "../src/tools.js";
 
 describe("book_appointment confirmation", () => {
   process.env.CLALIT_ALLOW_BOOKING = "1";
@@ -96,5 +96,35 @@ describe("book_appointment confirmation", () => {
   test("a made-up code books nothing", async () => {
     await expect(book({ confirmation: "0000000000000000" })).rejects.toThrow();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("list_family_members: gateway with WebForms fallback", () => {
+  const webforms = (names: string[]) =>
+    setClientSource(async () => ({ familyMembers: async () => names.map((name) => ({ name })) }) as unknown as ClalitClient);
+  const gateway = (family: () => Promise<unknown>) =>
+    setGatewaySource((fn) => fn({ family } as unknown as ClalitGateway));
+  const ok = (names: string[]) => async () => ({ header: { statusCode: 0 }, body: { loginClientId: "c0", family: names.map((firstName) => ({ firstName })) } });
+  afterEach(() => setGatewaySource(undefined));
+  const names = async () => ((await callAppointmentTool("list_family_members", {})) as { data: Array<{ name: string }> }).data.map((d) => d.name);
+
+  test("a multi-member account returns the gateway roster, including the signed-in person", async () => {
+    gateway(ok(["Self", "Kid", "Two"]));
+    webforms(["should-not-be-used"]);
+    expect(await names()).toEqual(["Self", "Kid", "Two"]);
+  });
+
+  test("a solo account (only the signed-in person) has no roster, matching the WebForms tabs", async () => {
+    gateway(ok(["Self"]));
+    webforms(["should-not-be-used"]);
+    expect(await names()).toEqual([]);
+  });
+
+  test("a gateway failure falls back to the WebForms roster", async () => {
+    gateway(async () => {
+      throw new Error("gateway down");
+    });
+    webforms(["WebKid"]);
+    expect(await names()).toEqual(["WebKid"]);
   });
 });

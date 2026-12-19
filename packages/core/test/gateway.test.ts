@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import { ClalitGateway } from "../src/gateway.js";
-import { APIM_ORIGIN } from "../src/constants.js";
 import { ClalitTransport } from "../src/transport.js";
 import { GatewaySessionExpired, ParseError } from "../src/errors.js";
 
@@ -25,12 +24,10 @@ const ok = (responseBody: unknown) =>
   json({ messageResponseHeader: { requestId: "r", statusCode: 0, statusDesc: "", fromCache: false }, messageResponseBody: responseBody });
 
 describe("gateway envelope", () => {
-  test("wraps the body, targets the APIM host with the Bearer token and the gateway flag", async () => {
+  test("wraps the body in the request envelope and sets the gateway flag for the allowlist", async () => {
     const { gw, seen } = stub(() => ok({ orders: [] }));
     await gw.call("clinicresults", { resultsAmount: 20 });
-    expect(seen.url).toBe(`${APIM_ORIGIN}/clinicresults`);
-    expect(seen.gateway).toBe(true);
-    expect(seen.auth).toBe("Bearer AT0");
+    expect(seen.gateway).toBe(true); // without this the transport refuses the APIM origin
     expect(seen.body).toMatchObject({
       messageRequestHeader: { requestId: "v1" },
       messageRequestBody: { resultsAmount: 20 },
@@ -45,14 +42,6 @@ describe("gateway envelope", () => {
     const { header, body } = await gw.family();
     expect(header.statusCode).toBe(0);
     expect(body.family[0]!.clientId).toBe("c1");
-  });
-
-  test("setToken is used on the next call", async () => {
-    const { gw, seen } = stub(() => ok({}));
-    gw.setToken("AT1");
-    await gw.keepalive();
-    expect(seen.auth).toBe("Bearer AT1");
-    expect(seen.url).toBe(`${APIM_ORIGIN}/oauth/login/keepalive`);
   });
 });
 

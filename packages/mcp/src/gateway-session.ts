@@ -29,6 +29,8 @@ export class GatewaySession {
   #open = false;
   #opening: Promise<void> | undefined;
   #timer: ReturnType<typeof setInterval> | undefined;
+  /** Bumped on every open, so a call that 401s on an old session does not close one reopened since. */
+  #generation = 0;
 
   constructor(deps: GatewaySessionDeps) {
     this.#freshToken = deps.freshToken;
@@ -44,12 +46,13 @@ export class GatewaySession {
    */
   async use<T>(fn: (gateway: ClalitGateway) => Promise<T>): Promise<T> {
     await this.#ensureOpen();
-    const gateway = this.#gateway!;
+    const generation = this.#generation;
     try {
-      return await fn(gateway);
+      return await fn(this.#gateway!);
     } catch (err) {
       if (err instanceof GatewaySessionExpired) {
-        this.#open = false;
+        // Only drop the session this call actually used; another call may have reopened it since.
+        if (this.#generation === generation) this.#open = false;
         await this.#ensureOpen();
         return await fn(this.#gateway!);
       }
@@ -60,6 +63,14 @@ export class GatewaySession {
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
+  }
+
+  /** Drops the open session, its in-memory token and the keepalive timer. Used on sign-out and forget. */
+  reset(): void {
+    this.stop();
+    this.#open = false;
+    this.#gateway = undefined;
+    this.#generation++;
   }
 
   async #ensureOpen(): Promise<void> {
@@ -84,6 +95,7 @@ export class GatewaySession {
     if (this.#gateway) this.#gateway.setToken(token);
     else this.#gateway = this.#makeGateway(token);
     this.#open = true;
+    this.#generation++;
     if (!this.#timer) {
       this.#timer = setInterval(() => void this.#keepAlive(), this.#keepAliveMs);
       this.#timer.unref?.();

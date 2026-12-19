@@ -27,8 +27,10 @@ The gateway keeps a **server-side session with a short TTL**, separate from the 
   on data endpoints, even though the JWT itself is still valid (<24h) and
   `oauth/login/keepalive` still returns 200 for it. Keepalive alone does NOT open a
   session; it only extends an open one.
-- `POST oauth/login/keepalive` (no body) → `{messageResponseBody:{operationSuccess}}`,
-  the app calls it periodically. `POST oauth/login/logout` ends it.
+- `POST oauth/login/keepalive` (no body) → the standard envelope
+  (`messageResponseHeader` + `messageResponseBody:{operationSuccess}`), the app calls it periodically.
+  `POST oauth/login/logout` ends it. (The decompiled app only reads `operationSuccess`; the wire response
+  still carries the header, so the strict envelope parse in `ClalitGateway.call` is fine — verified live.)
 
 Implication for the keeper: open = `refresh()` then immediately make one authed call;
 keep warm with `keepalive` on an interval well inside the TTL (TTL not yet measured —

@@ -3,7 +3,6 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ChangeResult, SlotTarget } from "@clalit/core";
 import { z } from "zod";
 import { getClient, gatewayAvailable, useGateway } from "./tools.js";
-import { SignInRequired } from "./keeper.js";
 
 export const MEMBER_PROPERTY = {
   type: "string",
@@ -283,11 +282,15 @@ async function familyFromGateway(): Promise<{ data: Array<{ name: string }>; gui
   if (!gatewayAvailable()) return undefined;
   try {
     const { body } = await useGateway((gateway) => gateway.family());
-    return { data: body.family.map((m) => ({ name: m.firstName })), guidance: FAMILY_GUIDANCE };
+    const members = body.family ?? [];
+    // Match the WebForms tabs this falls back to: they exist only when the account has linked members,
+    // and then include the signed-in person; a solo account has no roster. So drop a lone self.
+    const roster = members.length > 1 ? members : [];
+    return { data: roster.map((m) => ({ name: m.firstName })), guidance: FAMILY_GUIDANCE };
   } catch (err) {
-    // No trusted device, or the gateway is down: let the WebForms session answer instead.
-    if (err instanceof SignInRequired) return undefined;
-    throw err;
+    // No trusted device, a lapsed session, or any gateway/B2C/network trouble: let WebForms answer.
+    console.error(`[clalit-mcp] family via gateway failed, using WebForms: ${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
   }
 }
 
