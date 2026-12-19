@@ -34,7 +34,6 @@ import {
   recoverFromReauth,
 } from "./tools.js";
 import { MEMBER_PROPERTY, appointmentTools, callAppointmentTool, pharmacyAllowed, writesAllowed } from "./appointment-tools.js";
-import { SignInRequired } from "./keeper.js";
 
 const instructions = (): string => [
   `Unofficial Clalit client: reads records${writesAllowed() ? ", and books or cancels appointments," : " and finds appointment slots"} for the signed-in person and their linked family members.`,
@@ -251,9 +250,10 @@ export function createMcpServer(extra?: ExtraTools): Server {
       try {
         result = await run(name, args);
       } catch (err) {
-        // The portal ended the session mid-read: reopen it from the trusted device and retry once,
-        // so the daily expiry is invisible. Only retry when a device actually re-established a session.
-        if ((err instanceof ReauthenticationRequired || err instanceof SignInRequired) && (await recoverFromReauth())) {
+        // The portal ended the session mid-read (the in-memory client the keeper kept is now dead):
+        // reopen it from the trusted device and retry once, so the daily expiry is invisible. A
+        // SignInRequired means the keeper already tried to heal and gave up, so there is nothing to retry.
+        if (err instanceof ReauthenticationRequired && (await recoverFromReauth())) {
           result = await run(name, args);
         } else {
           throw err;

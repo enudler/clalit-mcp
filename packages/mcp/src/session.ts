@@ -97,11 +97,6 @@ export class SessionManager {
     return this.#gateway.use(fn);
   }
 
-  /** Reopens the WebForms session from the trusted device, for a tool to retry after an auth failure. */
-  heal(): Promise<boolean> {
-    return this.keeper.reestablishNow();
-  }
-
   /**
    * A fresh WebForms session from the trusted device (B2C token → `id_token` → portal cookies), or
    * undefined when there is no device or the portal/token refuses — the caller then asks for sign-in.

@@ -12,7 +12,7 @@ export async function startSession(): Promise<SessionManager> {
   await session.start();
   setClientSource(() => session.client());
   setGatewaySource((fn) => session.useGateway(fn));
-  setReauthRecovery(() => session.heal());
+  setReauthRecovery(() => session.keeper.reestablishNow());
   return session;
 }
 

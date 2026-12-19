@@ -296,4 +296,18 @@ describe("SessionKeeper headless re-establish (trusted device)", () => {
     expect(await keeper.reestablishNow()).toBe(true);
     expect(keeper.status().state).toBe("signed_in");
   });
+
+  test("after the length runs out, neither a tool call nor reestablishNow reopens it", async () => {
+    let now = 0;
+    const reestablish = vi.fn(async () => session);
+    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => fakeClient(), reestablish, now: () => now, log: () => undefined });
+    keeper.setEndsAt(1000);
+    await keeper.reload();
+    now = 1000;
+    await keeper.tick();
+    expect(keeper.status()).toMatchObject({ state: "expired", lastError: LENGTH_ENDED });
+    await expect(keeper.use(async () => 1)).rejects.toBeInstanceOf(SignInRequired);
+    expect(await keeper.reestablishNow()).toBe(false);
+    expect(reestablish).not.toHaveBeenCalled();
+  });
 });
