@@ -44,7 +44,7 @@ export interface KeeperOptions {
    * Rebuilds a portal session headlessly from a trusted device (the B2C token), or returns undefined
    * when there is no device. Lets the keeper heal the daily portal expiry without a human sign-in.
    */
-  reestablish?: () => Promise<ClalitSession | undefined>;
+  reestablish?: (previous?: ClalitSession) => Promise<ClalitSession | undefined>;
   /** The chosen end time as saved, re-read before deciding it passed: another process may have changed it. */
   loadEndsAt?: () => Promise<number | undefined>;
   now?: () => number;
@@ -69,7 +69,7 @@ export class SessionKeeper {
   readonly #keepAliveMs: number;
   readonly #checkMs: number;
   readonly #open: (session: ClalitSession) => Promise<ClalitClient>;
-  readonly #reestablish: (() => Promise<ClalitSession | undefined>) | undefined;
+  readonly #reestablish: ((previous?: ClalitSession) => Promise<ClalitSession | undefined>) | undefined;
   readonly #loadEndsAt: (() => Promise<number | undefined>) | undefined;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
@@ -237,11 +237,12 @@ export class SessionKeeper {
     }
   }
 
-  /** Drops any live session and reopens one from the trusted device. Returns whether it worked. */
+  /** Replaces the session with one reopened from the trusted device. Returns whether it worked. */
   reestablishNow(): Promise<boolean> {
     return this.#serial(async () => {
-      this.#client = undefined;
-      return this.#heal();
+      const healed = await this.#heal();
+      if (!healed) this.#client = undefined;
+      return healed;
     });
   }
 
@@ -280,7 +281,8 @@ export class SessionKeeper {
     // The device can reopen the portal session, but never past the length the person chose at sign-in.
     if (await this.#pastEndNow()) return false;
     try {
-      const session = await this.#reestablish();
+      const previous = (await this.#client?.exportSession().catch(() => undefined)) ?? (await this.#store.load().catch(() => undefined));
+      const session = await this.#reestablish(previous);
       if (!session) return false;
       this.#client = await this.#open(session);
       await this.#save();

@@ -52,7 +52,7 @@ export class SessionManager {
   readonly keeper = new SessionKeeper({
     store: { load: loadSession, save: saveSession, clear: clearSession },
     loadEndsAt,
-    reestablish: () => this.#reestablish(),
+    reestablish: (previous) => this.#reestablish(previous),
   });
   readonly #csrf = randomBytes(16).toString("hex");
   readonly #host = process.env.CLALIT_LOGIN_HOST || "127.0.0.1";
@@ -106,9 +106,9 @@ export class SessionManager {
    * A fresh WebForms session from the trusted device (B2C token → `id_token` → portal cookies), or
    * undefined when there is no device or the portal/token refuses — the caller then asks for sign-in.
    */
-  async #reestablish(): Promise<ClalitSession | undefined> {
+  async #reestablish(previous?: ClalitSession): Promise<ClalitSession | undefined> {
     try {
-      return await establishSession(await this.#permanent.freshToken());
+      return await establishSession(await this.#permanent.freshToken(), previous);
     } catch (err) {
       if (err instanceof ReauthenticationRequired) return undefined;
       log(`headless session re-establish failed: ${err instanceof Error ? err.message : String(err)}`);

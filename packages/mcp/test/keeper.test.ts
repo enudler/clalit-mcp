@@ -271,6 +271,15 @@ describe("SessionKeeper headless re-establish (trusted device)", () => {
     expect(store.clear).not.toHaveBeenCalled();
   });
 
+  test("the session being replaced is handed over, so its Imperva clearance can be kept", async () => {
+    const client = fakeClient({ refreshSession: vi.fn(async () => { throw new ReauthenticationRequired(302); }) });
+    const reestablish = vi.fn(async (_previous?: ClalitSession) => session);
+    const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => client, reestablish, log: () => undefined });
+    await keeper.reload();
+    await keeper.tick();
+    expect(reestablish).toHaveBeenCalledWith(session);
+  });
+
   test("no trusted device (reestablish returns undefined): still expires and asks for sign-in", async () => {
     const client = fakeClient({ checkSession: vi.fn(async () => { throw new ReauthenticationRequired(302); }) });
     const keeper = new SessionKeeper({ store: fakeStore(session), open: async () => client, reestablish: async () => undefined, log: () => undefined });

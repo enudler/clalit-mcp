@@ -90,6 +90,11 @@ reader then works non-stop, records included.** This is `core/establish.ts` + th
 Needs `/OnlineWeb/Services/...` (a service page); `RefreshSession.aspx` and `/` do not trigger the exchange.
 Only auth is the token — no cookie injection, no prior interactive login, no gateway exchange endpoint.
 
+A session opened this way starts with an empty jar, and Imperva then walls the appointments application
+and `RefreshSession.aspx` (the keep-alive). Carrying the replaced session's clearance cookies
+(`visid_incap_*`, `incap_ses_*`, `nlbi_*`, `TS*`) into the new jar avoids it; `establishSession` takes the
+previous session for that. Such a session also gets the pharmacy hand-over as a script redirect, not a 302.
+
 ## Still to find
 Records/diagnoses, vaccinations, sensitivities, documents/visit-summary lists did not
 surface as literal endpoint strings; their thunks build paths differently — trace
