@@ -44,6 +44,13 @@ const log = (line: string): void => console.error(`[clalit-mcp] ${line}`);
 /** How often the permanent sign-in token is looked at. */
 const B2C_CHECK_MS = 30 * 60_000;
 
+// ponytail: the browser warm runs inside the keeper's queue, so tool calls wait on it. Past the cap the
+// session opens unwarmed (appointments and keep-alive walled until the next heal); add a backoff if a
+// portal that keeps refusing the token makes every tool call launch the browser.
+const WARM_CAP_MS = 20_000;
+const warmCapped = () =>
+  Promise.race([warmPortalCookiesViaPlaywright(), new Promise<undefined>((resolve) => setTimeout(resolve, WARM_CAP_MS, undefined).unref())]);
+
 export interface SessionStatus extends KeeperStatus {
   /** Where the user signs in, once the sign-in page is up. */
   signInUrl?: string;
@@ -65,6 +72,7 @@ export class SessionManager {
   readonly #gateway = new GatewaySession({ freshToken: () => this.#permanent.freshToken() });
   #b2cTimer: ReturnType<typeof setInterval> | undefined;
   #pickedLength: string | undefined;
+  #reconnecting: Promise<boolean> | undefined;
   readonly #login = new LoginPage({
     log,
     onSignedIn: async () => {
@@ -109,7 +117,7 @@ export class SessionManager {
    */
   async #reestablish(previous?: ClalitSession): Promise<ClalitSession | undefined> {
     try {
-      return await establishSession(await this.#permanent.freshToken(), previous, warmPortalCookiesViaPlaywright);
+      return await establishSession(await this.#permanent.freshToken(), previous, warmCapped);
     } catch (err) {
       if (err instanceof ReauthenticationRequired) return undefined;
       log(`headless session re-establish failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -151,7 +159,7 @@ export class SessionManager {
         throw new SignInRequired(
           `Not signed in to Clalit (the session ended, or nobody has signed in yet). ` +
             `Ask the user to open ${url} and sign in there, then try again. ` +
-            `Never ask the user for these in the chat.`,
+            `Never ask the user for the ID, passwords or codes in the chat.`,
         );
       }
       throw err;
@@ -245,7 +253,7 @@ export class SessionManager {
       // From a stale page: a sign-in started while signed in could never be reached.
       if (this.keeper.status().state !== "signed_in" && !this.#login.running && !(await this.#reconnect())) {
         this.#pickedLength = key ?? undefined;
-        this.#login.start();
+        this.#startWebsiteSignIn();
       }
     } else if (path === "/forget") {
       await this.#permanent.forget();
@@ -317,7 +325,7 @@ export class SessionManager {
       log("permanent sign-in: this computer is registered");
       // Read again: a website sign-in may have finished while Clalit checked the code.
       if (this.keeper.status().state === "signed_in") await this.#keepFor(SESSION_LENGTHS.max![1]);
-      else if (!(await this.#reconnect())) this.#login.start(id);
+      else if (!(await this.#reconnect())) this.#startWebsiteSignIn(id);
       redirectSeeOther(res, "./");
       return;
     }
@@ -325,11 +333,27 @@ export class SessionManager {
   }
 
   /** Signs in to the website from the trusted device, with no CAPTCHA or SMS. False when there is none or Clalit refuses it. */
-  async #reconnect(): Promise<boolean> {
+  #reconnect(): Promise<boolean> {
+    this.#reconnecting ??= this.#tryReconnect().finally(() => {
+      this.#reconnecting = undefined;
+    });
+    return this.#reconnecting;
+  }
+
+  async #tryReconnect(): Promise<boolean> {
     if (!(await this.#permanent.registered())) return false;
     // First: the keeper won't reopen a session past an end time an earlier temporary sign-in left.
     await this.#keepFor(SESSION_LENGTHS.max![1]);
-    return this.keeper.reestablishNow();
+    if (await this.keeper.reestablishNow()) return true;
+    // Not left at max for whatever signs in next (the CLI writes no end time of its own).
+    await unlink(limitPath()).catch(() => undefined);
+    this.keeper.setEndsAt(undefined);
+    return false;
+  }
+
+  /** Re-checked after a reconnect attempt: a tool call's own reconnect may have signed in meanwhile. */
+  #startWebsiteSignIn(id?: string): void {
+    if (this.keeper.status().state !== "signed_in" && !this.#login.running) this.#login.start(id);
   }
 
   async #keepFor(ms: number): Promise<void> {

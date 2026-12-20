@@ -23,7 +23,7 @@ export async function establishSession(
   const transport = new ClalitTransport(carried ? { session: carried } : {});
   await transport.whenReady();
   if (!carried?.cookies.cookies.length) {
-    const seeds = await warm?.();
+    const seeds = warm ? await warm().catch(() => undefined) : undefined;
     if (seeds?.length) await transport.importBrowserCookies(seeds);
   }
   const res = await transport.request(PORTAL_ORIGIN + PATHS.labsList, { headers: { id_token: idToken } });

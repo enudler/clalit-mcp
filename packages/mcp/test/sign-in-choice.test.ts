@@ -90,6 +90,7 @@ test("permanent while signed out: the new device signs in by itself, no website 
 test("permanent while signed out: when the device can't sign in, the website sign-in follows with the same ID", async () => {
   vi.mocked(establishSession).mockRejectedValueOnce(new Error("portal down"));
   await setUpPermanent();
+  expect(existsSync(join(dir, "session-limit.json"))).toBe(false);
   const options = await signInCompletes();
   expect(options.idNumber).toBe("123456782");
   expect(endsIn()).toBeGreaterThan(300 * 24 * HOUR);
