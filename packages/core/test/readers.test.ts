@@ -152,10 +152,7 @@ describe("ClalitReaders prescriptions + lab-orders fixtures", () => {
   });
 });
 
-const today = () => {
-  const d = new Date();
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
-};
+const today = () => new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Jerusalem" }).replaceAll("/", ".");
 
 describe("ClalitReaders listLabs pagination", () => {
   function pageHtml(opts: {

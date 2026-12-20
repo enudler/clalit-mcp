@@ -120,7 +120,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
             toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
             includeExpired: {
               type: "boolean",
-              description: "Include expired prescriptions when true.",
+              description: "Include expired prescriptions when true; by default only current ones are listed.",
             },
           },
         },

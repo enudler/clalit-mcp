@@ -112,7 +112,7 @@ export const listPrescriptionsSchema = z.object({
   includeExpired: z
     .boolean()
     .optional()
-    .describe("When true, include expired prescriptions (chkIncludeExpiredPrescriptions)."),
+    .describe("When true, include expired prescriptions; by default only current ones are listed."),
 });
 
 export const prescriptionIssueStatusSchema = z.object({
