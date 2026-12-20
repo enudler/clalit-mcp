@@ -118,11 +118,17 @@ function omitFamilySliderFields(fields: Record<string, string>): Record<string, 
   return out;
 }
 
+/**
+ * Where the labs and prescriptions lists start when the call gives no date. Without one the portal shows
+ * the range the session used last, which in a new session is only the last few months.
+ */
+const FULL_HISTORY_FROM = "01.01.2000";
+
 function labsDateFieldsFromOptions(options: ListLabsOptions): Record<string, string> {
-  const fields: Record<string, string> = {};
-  if (options.fromDate) fields[LABS_LIST_FIELDS.fromDate] = options.fromDate;
-  if (options.toDate) fields[LABS_LIST_FIELDS.toDate] = options.toDate;
-  return fields;
+  return {
+    [LABS_LIST_FIELDS.fromDate]: options.fromDate ?? FULL_HISTORY_FROM,
+    [LABS_LIST_FIELDS.toDate]: options.toDate ?? todayPortalDate(),
+  };
 }
 
 /** Round-trip datepicker values from the current list HTML (portal keeps them on pager POSTs). */
@@ -162,16 +168,13 @@ export class ClalitReaders {
     let html = await readText(response);
 
     const optionDates = labsDateFieldsFromOptions(options);
-    if (Object.keys(optionDates).length > 0) {
-      const state = extractWebFormsState(html);
-      const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
-      response = await this.transport.request(listUrl, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: buildPostBackBody(cleanState, optionDates, LABS_LIST_FIELDS.filterSubmit, ""),
-      });
-      html = await readText(response);
-    }
+    const filterState = extractWebFormsState(html);
+    response = await this.transport.request(listUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: buildPostBackBody({ ...filterState, hidden: omitFamilySliderFields(filterState.hidden) }, optionDates, LABS_LIST_FIELDS.filterSubmit, ""),
+    });
+    html = await readText(response);
 
     const collected: ListedLab[] = [];
     const seen = new Set<string>();
@@ -272,21 +275,18 @@ export class ClalitReaders {
     let response = await this.transport.request(listUrl);
     let html = await readText(response);
 
-    const optionFields: Record<string, string> = {};
-    if (options.fromDate) optionFields[PRESCRIPTIONS_LIST_FIELDS.fromDate] = options.fromDate;
-    if (options.toDate) optionFields[PRESCRIPTIONS_LIST_FIELDS.toDate] = options.toDate;
+    const optionFields: Record<string, string> = {
+      [PRESCRIPTIONS_LIST_FIELDS.fromDate]: options.fromDate ?? FULL_HISTORY_FROM,
+      [PRESCRIPTIONS_LIST_FIELDS.toDate]: options.toDate ?? todayPortalDate(),
+    };
     if (options.includeExpired) optionFields[PRESCRIPTIONS_LIST_FIELDS.includeExpired] = "on";
-
-    if (Object.keys(optionFields).length > 0) {
-      const state = extractWebFormsState(html);
-      const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
-      response = await this.transport.request(listUrl, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: buildPostBackBody(cleanState, optionFields),
-      });
-      html = await readText(response);
-    }
+    const filterState = extractWebFormsState(html);
+    response = await this.transport.request(listUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: buildPostBackBody({ ...filterState, hidden: omitFamilySliderFields(filterState.hidden) }, optionFields),
+    });
+    html = await readText(response);
 
     const byPrescriptionNo = new Map<string, PrescriptionListItem>();
     let currentPage = currentPrescriptionPagerPage(html);

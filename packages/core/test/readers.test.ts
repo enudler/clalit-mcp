@@ -152,6 +152,11 @@ describe("ClalitReaders prescriptions + lab-orders fixtures", () => {
   });
 });
 
+const today = () => {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+};
+
 describe("ClalitReaders listLabs pagination", () => {
   function pageHtml(opts: {
     rows: Array<{ s: string; d: string; ls: string; name: string }>;
@@ -189,7 +194,7 @@ describe("ClalitReaders listLabs pagination", () => {
     </form></body></html>`;
   }
 
-  test("walks LabsTestList pager and never posts family-slider fields", async () => {
+  test("with no dates asks for the whole history, walks the pager, never posts family-slider fields", async () => {
     const bodies: string[] = [];
     const transport = {
       assertNotIdleExpired(): void {},
@@ -211,6 +216,14 @@ describe("ClalitReaders listLabs pagination", () => {
         expect(body).not.toMatch(/FamilySliderControl\d+\$au/);
         const params = new URLSearchParams(body);
         const target = params.get("__EVENTTARGET") ?? "";
+        if (target.includes("btnGetTestsAcc")) {
+          expect(params.get("ctl00$ctl00$cphBody$bodyContent$LabsHistory1$datepickerRangeCalendar$txtFromDate")).toBe("01.01.2000");
+          expect(params.get("ctl00$ctl00$cphBody$bodyContent$LabsHistory1$datepickerRangeCalendar$txtToDate")).toBe(today());
+          return new Response(pageHtml({ rows: [{ s: "s1", d: "d1", ls: "ls1", name: "A" }], pager: [2, 3], viewState: "vs1" }), {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          });
+        }
         if (target.endsWith("PagerLink-2")) {
           expect(params.get("__VIEWSTATE")).toBe("vs1");
           return new Response(
@@ -239,7 +252,7 @@ describe("ClalitReaders listLabs pagination", () => {
 
     const labs = await new ClalitReaders(transport).listLabs();
     expect(labs.map((l) => l.name)).toEqual(["A", "B", "C"]);
-    expect(bodies).toHaveLength(2);
+    expect(bodies).toHaveLength(3);
   });
 
   test("date filter posts btnGetTestsAcc then pagers", async () => {
@@ -343,7 +356,7 @@ describe("ClalitReaders listPrescriptions pagination", () => {
     </form></body></html>`;
   }
 
-  test("walks gridPager with EVENTARGUMENT and skips family-slider fields", async () => {
+  test("with no dates asks for the whole history, walks gridPager with EVENTARGUMENT, skips family-slider fields", async () => {
     const bodies: string[] = [];
     const transport = {
       assertNotIdleExpired(): void {},
@@ -364,6 +377,14 @@ describe("ClalitReaders listPrescriptions pagination", () => {
         bodies.push(body);
         expect(body).not.toContain("FAMILY_AU");
         const params = new URLSearchParams(body);
+        if (!params.get("__EVENTTARGET")) {
+          expect(params.get("ctl00$ctl00$cphBody$bodyContent$dateRange$txtFromDate")).toBe("01.01.2000");
+          expect(params.get("ctl00$ctl00$cphBody$bodyContent$dateRange$txtToDate")).toBe(today());
+          return new Response(rxPage({ rx: [{ no: "rx1", med: "m1", form: "TAB", start: "01/01/2025", name: "Alpha" }], page: 1, pages: [1, 2], viewState: "vs1" }), {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          });
+        }
         expect(params.get("__EVENTTARGET")).toBe("ctl00$ctl00$cphBody$bodyContent$gridPager");
         expect(params.get("__EVENTARGUMENT")).toBe("2");
         expect(params.get("ctl00$ctl00$cphBody$bodyContent$gridPager$hiddenPager")).toBe("2");
@@ -382,7 +403,7 @@ describe("ClalitReaders listPrescriptions pagination", () => {
 
     const items = await new ClalitReaders(transport).listPrescriptions();
     expect(items.map((i) => i.prescriptionNo)).toEqual(["rx1", "rx2"]);
-    expect(bodies).toHaveLength(1);
+    expect(bodies).toHaveLength(2);
   });
 });
 describe("ClalitReaders listDocuments", () => {
