@@ -5,6 +5,7 @@
 - **Sign-in page** (MCP): **Permanent** comes first. Setting it up takes the app username, password and ID and one SMS code; the new trusted device then signs in to the website by itself, with no CAPTCHA and no second SMS. A trusted computer that was signed out gets **Reconnect** (no CAPTCHA or SMS) and **Forget this computer**. If the device can't sign in, the website sign-in follows as before.
 - **Self-healing without a previous session**: a session opened from the trusted device after a sign-out, or right after setup, used to start with no Imperva clearance, so appointments and the keep-alive hit the bot wall. It now collects those cookies with the same headless-browser warm-up the website sign-in uses.
 - **Assistant-facing text**: the server instructions, `clalit_login` and the not-signed-in message no longer say every sign-in needs a CAPTCHA and an SMS code.
+- **Labs and prescriptions without dates**: `list_labs` and `list_prescriptions` (and `labs` / `prescriptions` in the CLI, and prescriptions in `export`) now ask for 01.01.2000 to today (Israel time) when no date is given; `list_prescriptions` still lists only current prescriptions unless `includeExpired`. They used to show whatever range the session last used, which in a new session (every reconnect) is only the last few months, so they often came back empty.
 
 ## 2026-12-18
 

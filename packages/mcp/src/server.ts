@@ -80,8 +80,8 @@ export function createMcpServer(extra?: ExtraTools): Server {
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). list_labs walks all pager pages." },
-            toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy)." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
           },
         },
       },
@@ -116,11 +116,11 @@ export function createMcpServer(extra?: ExtraTools): Server {
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (portal format)." },
-            toDate: { type: "string", description: "Optional to-date (portal format)." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
             includeExpired: {
               type: "boolean",
-              description: "Include expired prescriptions when true.",
+              description: "Include expired prescriptions when true; by default only current ones are listed.",
             },
           },
         },

@@ -92,11 +92,8 @@ async function clientFromSessionFile(): Promise<ClalitClient> {
 }
 
 export const listLabsSchema = z.object({
-  fromDate: z
-    .string()
-    .optional()
-    .describe("Optional portal from-date (often dd/MM/yyyy)."),
-  toDate: z.string().optional().describe("Optional portal to-date (often dd/MM/yyyy)."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
 });
 
 export const refSchema = z.object({
@@ -110,12 +107,12 @@ export const documentSchema = refSchema.extend({
 });
 
 export const listPrescriptionsSchema = z.object({
-  fromDate: z.string().optional().describe("Optional portal from-date (often dd/MM/yyyy)."),
-  toDate: z.string().optional().describe("Optional portal to-date (often dd/MM/yyyy)."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
   includeExpired: z
     .boolean()
     .optional()
-    .describe("When true, include expired prescriptions (chkIncludeExpiredPrescriptions)."),
+    .describe("When true, include expired prescriptions; by default only current ones are listed."),
 });
 
 export const prescriptionIssueStatusSchema = z.object({

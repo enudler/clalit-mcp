@@ -118,27 +118,17 @@ function omitFamilySliderFields(fields: Record<string, string>): Record<string, 
   return out;
 }
 
-function labsDateFieldsFromOptions(options: ListLabsOptions): Record<string, string> {
-  const fields: Record<string, string> = {};
-  if (options.fromDate) fields[LABS_LIST_FIELDS.fromDate] = options.fromDate;
-  if (options.toDate) fields[LABS_LIST_FIELDS.toDate] = options.toDate;
-  return fields;
-}
+/**
+ * Where the labs and prescriptions lists start when the call gives no date. Without one the portal shows
+ * the range the session used last, which in a new session is only the last few months.
+ */
+const FULL_HISTORY_FROM = "01.01.2000";
 
-/** Round-trip datepicker values from the current list HTML (portal keeps them on pager POSTs). */
-function labsDateFieldsFromHtml(html: string): Record<string, string> {
-  const fromEsc = LABS_LIST_FIELDS.fromDate.replace(/\$/g, "\\$");
-  const toEsc = LABS_LIST_FIELDS.toDate.replace(/\$/g, "\\$");
-  const fromAlt =
-    html.match(new RegExp(`name="${fromEsc}"[^>]*value="([^"]*)"`, "i")) ??
-    html.match(new RegExp(`value="([^"]*)"[^>]*name="${fromEsc}"`, "i"));
-  const toAlt =
-    html.match(new RegExp(`name="${toEsc}"[^>]*value="([^"]*)"`, "i")) ??
-    html.match(new RegExp(`value="([^"]*)"[^>]*name="${toEsc}"`, "i"));
-  const fields: Record<string, string> = {};
-  if (fromAlt?.[1]) fields[LABS_LIST_FIELDS.fromDate] = fromAlt[1];
-  if (toAlt?.[1]) fields[LABS_LIST_FIELDS.toDate] = toAlt[1];
-  return fields;
+function labsDateFieldsFromOptions(options: ListLabsOptions): Record<string, string> {
+  return {
+    [LABS_LIST_FIELDS.fromDate]: options.fromDate || FULL_HISTORY_FROM,
+    [LABS_LIST_FIELDS.toDate]: options.toDate || todayPortalDate(),
+  };
 }
 
 function labListItemKey(item: LabListItem): string {
@@ -152,7 +142,7 @@ export class ClalitReaders {
   constructor(private readonly transport: ClalitTransport) {}
 
   /**
-   * listLabs — GET LabsTestList.aspx, optional date filter via btnGetTestsAcc,
+   * listLabs — GET LabsTestList.aspx, the date filter via btnGetTestsAcc (whole history by default),
    * then walk PagerLink-N until the last page (~5 rows/page).
    */
   async listLabs(options: ListLabsOptions = {}): Promise<ListedLab[]> {
@@ -162,16 +152,13 @@ export class ClalitReaders {
     let html = await readText(response);
 
     const optionDates = labsDateFieldsFromOptions(options);
-    if (Object.keys(optionDates).length > 0) {
-      const state = extractWebFormsState(html);
-      const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
-      response = await this.transport.request(listUrl, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: buildPostBackBody(cleanState, optionDates, LABS_LIST_FIELDS.filterSubmit, ""),
-      });
-      html = await readText(response);
-    }
+    const filterState = extractWebFormsState(html);
+    response = await this.transport.request(listUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: buildPostBackBody({ ...filterState, hidden: omitFamilySliderFields(filterState.hidden) }, optionDates, LABS_LIST_FIELDS.filterSubmit, ""),
+    });
+    html = await readText(response);
 
     const collected: ListedLab[] = [];
     const seen = new Set<string>();
@@ -196,10 +183,7 @@ export class ClalitReaders {
 
       const state = extractWebFormsState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
-      const fields = {
-        ...labsDateFieldsFromHtml(html),
-        ...optionDates,
-      };
+      const fields = optionDates;
       response = await this.transport.request(listUrl, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -263,7 +247,7 @@ export class ClalitReaders {
   }
 
   /**
-   * listPrescriptions — GET PatientPrescriptionsex.aspx (optional date filter),
+   * listPrescriptions — GET PatientPrescriptionsex.aspx, the date filter (whole history by default),
    * then walk gridPager via __EVENTARGUMENT until the last page.
    */
   async listPrescriptions(options: ListPrescriptionsOptions = {}): Promise<PrescriptionListItem[]> {
@@ -272,21 +256,18 @@ export class ClalitReaders {
     let response = await this.transport.request(listUrl);
     let html = await readText(response);
 
-    const optionFields: Record<string, string> = {};
-    if (options.fromDate) optionFields[PRESCRIPTIONS_LIST_FIELDS.fromDate] = options.fromDate;
-    if (options.toDate) optionFields[PRESCRIPTIONS_LIST_FIELDS.toDate] = options.toDate;
+    const optionFields: Record<string, string> = {
+      [PRESCRIPTIONS_LIST_FIELDS.fromDate]: options.fromDate || FULL_HISTORY_FROM,
+      [PRESCRIPTIONS_LIST_FIELDS.toDate]: options.toDate || todayPortalDate(),
+    };
     if (options.includeExpired) optionFields[PRESCRIPTIONS_LIST_FIELDS.includeExpired] = "on";
-
-    if (Object.keys(optionFields).length > 0) {
-      const state = extractWebFormsState(html);
-      const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
-      response = await this.transport.request(listUrl, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: buildPostBackBody(cleanState, optionFields),
-      });
-      html = await readText(response);
-    }
+    const filterState = extractWebFormsState(html);
+    response = await this.transport.request(listUrl, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: buildPostBackBody({ ...filterState, hidden: omitFamilySliderFields(filterState.hidden) }, optionFields),
+    });
+    html = await readText(response);
 
     const byPrescriptionNo = new Map<string, PrescriptionListItem>();
     let currentPage = currentPrescriptionPagerPage(html);
@@ -813,7 +794,8 @@ function formatPortalDate(ms: number): string {
   return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCFullYear()}`;
 }
 
+/** Today in Israel: a server on UTC would otherwise end the range yesterday for the first hours of the day. */
 function todayPortalDate(): string {
-  const d = new Date();
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+  const [y, m, d] = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" }).split("-");
+  return `${d}.${m}.${y}`;
 }
