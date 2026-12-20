@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-20
+
+- **Sign-in page** (MCP): **Permanent** comes first. Setting it up takes the app username, password and ID and one SMS code; the new trusted device then signs in to the website by itself, with no CAPTCHA and no second SMS. A trusted computer that was signed out gets **Reconnect** (no CAPTCHA or SMS) and **Forget this computer**. If the device can't sign in, the website sign-in follows as before.
+- **Self-healing without a previous session**: a session opened from the trusted device after a sign-out, or right after setup, used to start with no Imperva clearance, so appointments and the keep-alive hit the bot wall. It now collects those cookies with the same headless-browser warm-up the website sign-in uses.
+- **Assistant-facing text**: the server instructions, `clalit_login` and the not-signed-in message no longer say every sign-in needs a CAPTCHA and an SMS code.
+
 ## 2026-12-18
 
 - **Sign-in page** (MCP): the page first asks how you want to sign in, and shows the choice again once you are signed in: **Temporary**, with a length from 1 hour to "as long as Clalit allows" and the end time shown as you pick, or **Permanent**. Mobile-friendly, light and dark, no script. Every sign-in page (the ID, CAPTCHA and SMS steps too) now shares one look. A length picked on the page counts in every running server, not only the one that served it.

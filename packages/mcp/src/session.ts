@@ -20,6 +20,7 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ReauthenticationRequired, establishSession, type ClalitSession } from "@clalit/core";
 import { isLoopbackHost } from "@clalit/cli/http-login";
+import { warmPortalCookiesViaPlaywright } from "@clalit/cli/playwright-cookies";
 import { redirectSeeOther } from "@clalit/cli/page";
 import { clearSession, loadB2C, loadSession, saveSession, sessionPath } from "@clalit/cli/store";
 import { SessionKeeper, SignInRequired, type KeeperStatus } from "./keeper.js";
@@ -43,6 +44,13 @@ const log = (line: string): void => console.error(`[clalit-mcp] ${line}`);
 /** How often the permanent sign-in token is looked at. */
 const B2C_CHECK_MS = 30 * 60_000;
 
+// ponytail: the browser warm runs inside the keeper's queue, so tool calls wait on it. Past the cap the
+// session opens unwarmed (appointments and keep-alive walled until the next heal); add a backoff if a
+// portal that keeps refusing the token makes every tool call launch the browser.
+const WARM_CAP_MS = 20_000;
+const warmCapped = () =>
+  Promise.race([warmPortalCookiesViaPlaywright(), new Promise<undefined>((resolve) => setTimeout(resolve, WARM_CAP_MS, undefined).unref())]);
+
 export interface SessionStatus extends KeeperStatus {
   /** Where the user signs in, once the sign-in page is up. */
   signInUrl?: string;
@@ -64,6 +72,7 @@ export class SessionManager {
   readonly #gateway = new GatewaySession({ freshToken: () => this.#permanent.freshToken() });
   #b2cTimer: ReturnType<typeof setInterval> | undefined;
   #pickedLength: string | undefined;
+  #reconnecting: Promise<boolean> | undefined;
   readonly #login = new LoginPage({
     log,
     onSignedIn: async () => {
@@ -108,7 +117,7 @@ export class SessionManager {
    */
   async #reestablish(previous?: ClalitSession): Promise<ClalitSession | undefined> {
     try {
-      return await establishSession(await this.#permanent.freshToken(), previous);
+      return await establishSession(await this.#permanent.freshToken(), previous, warmCapped);
     } catch (err) {
       if (err instanceof ReauthenticationRequired) return undefined;
       log(`headless session re-establish failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -149,8 +158,8 @@ export class SessionManager {
         const url = await this.signInUrl();
         throw new SignInRequired(
           `Not signed in to Clalit (the session ended, or nobody has signed in yet). ` +
-            `Ask the user to open ${url} and sign in there with their ID, the CAPTCHA and the SMS code, then try again. ` +
-            `Never ask the user for these in the chat.`,
+            `Ask the user to open ${url} and sign in there, then try again. ` +
+            `Never ask the user for the ID, passwords or codes in the chat.`,
         );
       }
       throw err;
@@ -226,7 +235,7 @@ export class SessionManager {
     const trusted = await this.#permanent.registered();
     if (path === "/permanent") {
       if (trusted) redirectSeeOther(res, "./");
-      else page(res, 200, this.#permanent.awaitingCode ? permanentCodePage(this.#csrf, signedIn) : permanentPage(this.#csrf, signedIn));
+      else page(res, 200, this.#permanent.awaitingCode ? permanentCodePage(this.#csrf) : permanentPage(this.#csrf));
       return;
     }
     page(res, 200, signedIn ? statusPage(status, this.#csrf, trusted?.registeredAt) : signInPage(status, this.#csrf, trusted?.registeredAt));
@@ -242,10 +251,13 @@ export class SessionManager {
         return;
       }
       // From a stale page: a sign-in started while signed in could never be reached.
-      if (this.keeper.status().state !== "signed_in" && !this.#login.running) {
+      if (this.keeper.status().state !== "signed_in" && !this.#login.running && !(await this.#reconnect())) {
         this.#pickedLength = key ?? undefined;
-        this.#login.start();
+        this.#startWebsiteSignIn();
       }
+    } else if (path === "/forget") {
+      await this.#permanent.forget();
+      this.#gateway.reset();
     } else if (path === "/keep") {
       const key = form.get("length") ?? "";
       const length = Object.hasOwn(SESSION_LENGTHS, key) ? SESSION_LENGTHS[key] : undefined;
@@ -264,9 +276,8 @@ export class SessionManager {
     redirectSeeOther(res, "./");
   }
 
-  /** Permanent sign-in setup. The tools read through the website session, so when nobody is signed in that sign-in follows. */
+  /** Permanent sign-in setup. When nobody is signed in, the new device then signs in to the website itself. */
   async #permanentStep(form: URLSearchParams, res: ServerResponse): Promise<void> {
-    const signedIn = this.keeper.status().state === "signed_in";
     const step = form.get("step");
     if (step === "cancel") {
       this.#permanent.cancel();
@@ -278,7 +289,7 @@ export class SessionManager {
       const id = form.get("id")?.trim() ?? "";
       const password = form.get("password") ?? "";
       if (!username || !password || !/^\d{5,9}$/.test(id)) {
-        page(res, 400, permanentPage(this.#csrf, signedIn, "Fill in the app username, the password and the ID number (digits only).", { username, id }));
+        page(res, 400, permanentPage(this.#csrf, "Fill in the app username, the password and the ID number (digits only).", { username, id }));
         return;
       }
       try {
@@ -290,7 +301,7 @@ export class SessionManager {
           err instanceof ReauthenticationRequired
             ? "Clalit didn't accept these details. Check the app username, the password and the ID number."
             : "Clalit couldn't send the code right now. Try again in a minute.";
-        page(res, 200, permanentPage(this.#csrf, signedIn, message, { username, id }));
+        page(res, 200, permanentPage(this.#csrf, message, { username, id }));
       }
       return;
     }
@@ -303,22 +314,46 @@ export class SessionManager {
         if (err instanceof CodeExpired) {
           // A double submit: the first one registered, so this one finds no code left.
           if (await this.#permanent.registered()) redirectSeeOther(res, "./");
-          else page(res, 200, permanentPage(this.#csrf, signedIn, "The code expired. Send a new one."));
+          else page(res, 200, permanentPage(this.#csrf, "The code expired. Send a new one."));
         } else if (this.#permanent.awaitingCode) {
-          page(res, 200, permanentCodePage(this.#csrf, signedIn, "Clalit didn't accept that code. Check it and try again."));
+          page(res, 200, permanentCodePage(this.#csrf, "Clalit didn't accept that code. Check it and try again."));
         } else {
-          page(res, 200, permanentPage(this.#csrf, signedIn, "The code was accepted, but registering this computer failed. Start again."));
+          page(res, 200, permanentPage(this.#csrf, "The code was accepted, but registering this computer failed. Start again."));
         }
         return;
       }
       log("permanent sign-in: this computer is registered");
       // Read again: a website sign-in may have finished while Clalit checked the code.
       if (this.keeper.status().state === "signed_in") await this.#keepFor(SESSION_LENGTHS.max![1]);
-      else this.#login.start(id);
+      else if (!(await this.#reconnect())) this.#startWebsiteSignIn(id);
       redirectSeeOther(res, "./");
       return;
     }
     redirectSeeOther(res, "./");
+  }
+
+  /** Signs in to the website from the trusted device, with no CAPTCHA or SMS. False when there is none or Clalit refuses it. */
+  #reconnect(): Promise<boolean> {
+    this.#reconnecting ??= this.#tryReconnect().finally(() => {
+      this.#reconnecting = undefined;
+    });
+    return this.#reconnecting;
+  }
+
+  async #tryReconnect(): Promise<boolean> {
+    if (!(await this.#permanent.registered())) return false;
+    // First: the keeper won't reopen a session past an end time an earlier temporary sign-in left.
+    await this.#keepFor(SESSION_LENGTHS.max![1]);
+    if (await this.keeper.reestablishNow()) return true;
+    // Not left at max for whatever signs in next (the CLI writes no end time of its own).
+    await unlink(limitPath()).catch(() => undefined);
+    this.keeper.setEndsAt(undefined);
+    return false;
+  }
+
+  /** Re-checked after a reconnect attempt: a tool call's own reconnect may have signed in meanwhile. */
+  #startWebsiteSignIn(id?: string): void {
+    if (this.keeper.status().state !== "signed_in" && !this.#login.running) this.#login.start(id);
   }
 
   async #keepFor(ms: number): Promise<void> {
@@ -328,7 +363,7 @@ export class SessionManager {
   }
 }
 
-const FRONT_POSTS = new Set(["/sign-in", "/sign-out", "/keep", "/permanent"]);
+const FRONT_POSTS = new Set(["/sign-in", "/sign-out", "/forget", "/keep", "/permanent"]);
 
 /** Only the hosts the link names: a page another site rebinds to 127.0.0.1 gets nothing. */
 export function hostAllowed(hostHeader: string | undefined, fixedUrl: string | undefined): boolean {

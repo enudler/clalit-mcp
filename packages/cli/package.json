@@ -16,6 +16,7 @@
   "exports": {
     "./store": "./src/store.ts",
     "./http-login": "./src/http-login.ts",
+    "./playwright-cookies": "./src/playwright-cookies.ts",
     "./page": "./src/page.ts"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 import { PATHS, PORTAL_ORIGIN } from "./constants.js";
-import { ClalitTransport } from "./transport.js";
+import { ClalitTransport, type BrowserCookieSeed } from "./transport.js";
 import type { ClalitSession } from "./session.js";
 
 /**
@@ -11,11 +11,21 @@ import type { ClalitSession } from "./session.js";
  * throw, so reaching `markAuthenticated` means the portal accepted the token.
  *
  * `previous` is the session being replaced. Its Imperva clearance cookies are carried over: without
- * them the appointments application and the keep-alive page answer a new jar with a bot wall.
+ * them the appointments application and the keep-alive page answer a new jar with a bot wall. With
+ * none to carry (after a sign-out, or a first setup), `warm` supplies them (a headless browser).
  */
-export async function establishSession(idToken: string, previous?: ClalitSession): Promise<ClalitSession> {
-  const transport = new ClalitTransport(previous ? { session: clearanceOf(previous) } : {});
+export async function establishSession(
+  idToken: string,
+  previous?: ClalitSession,
+  warm?: () => Promise<BrowserCookieSeed[] | undefined>,
+): Promise<ClalitSession> {
+  const carried = previous ? clearanceOf(previous) : undefined;
+  const transport = new ClalitTransport(carried ? { session: carried } : {});
   await transport.whenReady();
+  if (!carried?.cookies.cookies.length) {
+    const seeds = warm ? await warm().catch(() => undefined) : undefined;
+    if (seeds?.length) await transport.importBrowserCookies(seeds);
+  }
   const res = await transport.request(PORTAL_ORIGIN + PATHS.labsList, { headers: { id_token: idToken } });
   await res.arrayBuffer();
   transport.markAuthenticated();

@@ -19,12 +19,12 @@ export async function startSession(): Promise<SessionManager> {
 export function createSessionServer(session: SessionManager): Server {
   return createMcpServer({
     instructions:
-      "When a tool says the user must sign in, call clalit_login and give the user the link it returns; the user signs in on that page (ID, CAPTCHA, SMS code). Never ask for the ID or codes in the chat.",
+      "When a tool says the user must sign in, call clalit_login and give the user the link it returns; the user signs in on that page. Never ask for the ID, passwords or codes in the chat.",
     tools: [
       {
         name: "clalit_login",
         description:
-          "Get the link where the user signs in to Clalit (ID, CAPTCHA and SMS code are typed on that page, never in the chat). Returns the current status when already signed in.",
+          "Get the link where the user signs in to Clalit: Permanent (this machine becomes a trusted device that signs in by itself) or Temporary (ID, CAPTCHA and SMS code). Everything is typed on that page, never in the chat. Returns the current status when already signed in.",
         inputSchema: empty,
       },
       {
