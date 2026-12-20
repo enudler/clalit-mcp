@@ -49,7 +49,7 @@ const instructions = (): string => [
         `Pharmacy visits (a booked time at a Clalit pharmacy, not a medicine order): search_pharmacies → find_pharmacy_slots${writesAllowed() ? " → book_pharmacy_visit; list_pharmacy_visits; cancel_pharmacy_visit, under the same preview-then-confirmation rule" : "; list_pharmacy_visits"}. list_appointments does not show them.`,
       ]
     : []),
-  "Sign-in is interactive CAPTCHA+SMS on the user's machine; Imperva blocks datacenter IPs.",
+  "Sign-in is on a page on the user's machine, never in the chat: Permanent makes the machine a trusted device that signs in by itself; Temporary is ID, CAPTCHA and SMS for a length the user picks. Imperva blocks datacenter IPs.",
   "Preserve Hebrew source text, units, ranges, and dates.",
   "Lab PDFs, document PDFs, imaging reports and referrals are original bytes; prescription/lab-order PDFs are out of scope.",
 ].join(" ");

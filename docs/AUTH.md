@@ -98,8 +98,8 @@ policies (tenant `clalitb2cprod.onmicrosoft.com`) and reads data from an Azure A
 Bearer token. After one SMS sign-in, B2C registers this machine as a device (the app's fingerprint/Face ID
 login), and the device credential then refreshes headlessly, with no CAPTCHA and no SMS.
 
-Set it up from the sign-in page: after the usual sign-in, choose **Permanent** and enter the Clalit app
-username, password and ID, then the SMS code ([MCP.md](MCP.md#sign-in-page)). The password is held in memory
+Set it up from the sign-in page: choose **Permanent** and enter the Clalit app username, password and ID,
+then the SMS code ([MCP.md](MCP.md#sign-in-page)). The password is held in memory
 between those two steps only and never saved.
 
 Request shapes are rebuilt from the decompiled app's token-request builders (`packages/core/src/b2c.ts`) and
@@ -130,10 +130,14 @@ While the MCP server runs, it looks at the device token every 30 minutes, on its
 (not the keep-alive's), and rolls it once it is 12 hours old. When Clalit refuses the device (revoked, or
 the token expired), it deletes `b2c.json`, so the page offers the setup again. Whether B2C still refreshes from
 an expired token is untested: if it refuses, a day with the server off (a laptop asleep) un-trusts this computer
-and setting it up again costs another SMS. The tools still read through the WebForms session, so a trusted device does
-not yet spare a new CAPTCHA + SMS when Clalit ends that session; reading through the app's data gateway instead
-is the next step. Choosing **Temporary** on the page deletes `b2c.json` from this computer only: the
-registration stays on the Clalit account. Sign out keeps it.
+and setting it up again costs another SMS. The tools read through the WebForms session, which the device opens itself: a fresh
+token sent as an `id_token` header to a portal service page sets its cookies (`establish.ts`,
+[GATEWAY-NOTES.md](GATEWAY-NOTES.md)). The keeper does this whenever Clalit ends the session, and the page does it
+right after setup and on **Reconnect**, so no CAPTCHA or SMS follows. Imperva walls the appointments
+application and the keep-alive page for a jar without its clearance cookies: they are carried over from the
+session being replaced, or, when there is none (after a sign-out, or a first setup), collected with the same
+headless-browser warm-up the website sign-in uses. Choosing **Temporary** or **Forget this computer** on the
+page deletes `b2c.json` from this computer only: the registration stays on the Clalit account. Sign out keeps it.
 
 ## Idle TTL
 
