@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+- **Empty prescriptions list**: a member with no prescriptions gets an empty list again, not `PRESCRIPTIONS_LIST_SHAPE`; the mark is now the portal's real one.
 - **A failed page is an error, not "no records"**: every list (labs, prescriptions, lab orders, documents, records, appointments, specializations, Clalit Smile services) now fails with a clear message when Clalit answers with an HTTP error, an unexpected redirect, a sign-in page or its own "temporary fault" text. Several of these used to return an empty list. Doctor search, Clalit Smile clinic search and free slots do the same.
 - **Empty lab orders and prescriptions** are accepted only when the page itself says there are none; any other page without rows is a shape error.
 - **Export**: a labs list that cannot be read no longer ends the export; it is named in `export-errors.json` and the export's README like the other lists.

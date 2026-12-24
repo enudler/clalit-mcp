@@ -126,7 +126,7 @@ function extractMedicineDisplayName(
 
 /** An empty list only when the portal's own page says so: its chrome alone is also on a failed page. */
 function saysNoPrescriptions(html: string): boolean {
-  return looksLikePrescriptionsListChrome(html) && cleanText(visiblePage(html).root().text()).includes("אין מרשמים להצגה");
+  return looksLikePrescriptionsListChrome(html) && visiblePage(html)(".NoPrescriptionFound").length > 0;
 }
 
 /**

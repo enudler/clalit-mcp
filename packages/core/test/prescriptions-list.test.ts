@@ -49,11 +49,35 @@ describe("parsePrescriptionsListHtml", () => {
     expect(parsePrescriptionsListHtml(html)).toEqual([]);
   });
 
-  test("the page's chrome without the portal's empty words, or with them hidden, is a shape error", () => {
-    const empty = readFileSync(join(fixtures, "prescriptions-list-empty.html"), "utf8");
+  test("the page's chrome without the portal's empty mark is a shape error", () => {
+    const html = readFileSync(join(fixtures, "prescriptions-list-empty.html"), "utf8").replace("NoPrescriptionFound", "Other");
+    expect(() => parsePrescriptionsListHtml(html)).toThrow(expect.objectContaining({ code: "PRESCRIPTIONS_LIST_SHAPE" }));
+  });
+
+  test("the portal's empty mark counts only when it is visible", () => {
+    const fixture = readFileSync(join(fixtures, "prescriptions-list-empty.html"), "utf8");
     const shape = expect.objectContaining({ code: "PRESCRIPTIONS_LIST_SHAPE" });
-    expect(() => parsePrescriptionsListHtml(empty.replace("אין מרשמים להצגה", ""))).toThrow(shape);
-    expect(() => parsePrescriptionsListHtml(empty.replace('divPrescriptions"', 'divPrescriptions" style="display:none"'))).toThrow(shape);
+    const mark = /<[a-z]+(?=[^>]*NoPrescriptionFound)/i;
+    for (const hidden of ['style="display:none"', "hidden", 'style="visibility: hidden"']) {
+      const html = fixture.replace(mark, (tag) => `${tag} ${hidden}`);
+      expect(html).not.toBe(fixture);
+      expect(() => parsePrescriptionsListHtml(html)).toThrow(shape);
+    }
+    const inHiddenParent = fixture.replace(/<div class="NoPrescriptionFound[^]*?<\/div>/, (el) => `<div style="display:none">${el}</div>`);
+    expect(inHiddenParent).not.toBe(fixture);
+    expect(() => parsePrescriptionsListHtml(inHiddenParent)).toThrow(shape);
+  });
+
+  test("the portal's temporary fault wins over the empty mark", () => {
+    const fixture = readFileSync(join(fixtures, "prescriptions-list-empty.html"), "utf8");
+    const html = fixture.replace("</form>", "<span>תקלה זמנית. נסה שוב מאוחר יותר</span></form>");
+    expect(html).not.toBe(fixture);
+    expect(() => parsePrescriptionsListHtml(html)).toThrow(expect.objectContaining({ code: "PORTAL_TEMPORARY_FAULT" }));
+  });
+
+  test("the sign-in page is reauth, not an empty list", () => {
+    const html = readFileSync(join(fixtures, "login-page.html"), "utf8");
+    expect(() => parsePrescriptionsListHtml(html)).toThrow(ReauthenticationRequired);
   });
 
   test("Object moved + ReturnUrl PatientPrescriptions is reauth, not empty list", () => {
