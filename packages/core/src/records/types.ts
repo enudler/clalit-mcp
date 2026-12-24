@@ -1,3 +1,5 @@
+import type { Truncation } from "../truncation.js";
+
 /** Opaque coordinates of one record's PDF: the source and its row's action URL. */
 export interface RecordRef {
   source: string;
@@ -41,6 +43,8 @@ export interface ListRecordsOptions {
    * anything that follows them (a result page) has to happen here.
    */
   onPage?: (rows: RecordRow[]) => Promise<void>;
+  /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
+  onTruncated?: (cut: Truncation) => void;
 }
 
 export interface RecordDocument {

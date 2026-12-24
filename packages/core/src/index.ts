@@ -10,6 +10,7 @@ export * from "./labs/index.js";
 export * from "./prescriptions/index.js";
 export * from "./lab-orders/index.js";
 export * from "./readers.js";
+export * from "./truncation.js";
 export * from "./session.js";
 export * from "./transport.js";
 export * from "./webforms.js";

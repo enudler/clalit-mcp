@@ -1,3 +1,5 @@
+import type { Truncation } from "../truncation.js";
+
 /** One row from LabsTestList.aspx (own history only). */
 export interface LabListItem {
   /** Opaque portal link query (s, d, ls) — never invent; only from list HTML. */
@@ -73,9 +75,12 @@ export interface LabDocument {
   bytes: Uint8Array;
 }
 
+/** The labs list is read up to LABS_LIST_MAX_PAGES (40) pages; a cut read reports through `onTruncated`. */
 export interface ListLabsOptions {
   /** Inclusive from-date as the portal datepicker expects (`dd.MM.yyyy`). */
   fromDate?: string;
   /** Inclusive to-date (`dd.MM.yyyy`). */
   toDate?: string;
+  /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
+  onTruncated?: (cut: Truncation) => void;
 }

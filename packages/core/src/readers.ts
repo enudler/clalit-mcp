@@ -71,6 +71,7 @@ import {
   type RecordRow,
 } from "./records/index.js";
 import { assertPdfBytes, filenameFromContentDisposition } from "./labs/document.js";
+import { newestDate, oldestDate, type Truncation } from "./truncation.js";
 import type { ClalitTransport } from "./transport.js";
 import { assertPageStatus, readBytes, readPage, readText } from "./transport.js";
 import {
@@ -89,6 +90,10 @@ export interface ListedLab extends LabListItem {
 export interface ListedLabOrder extends LabOrderListItem {
   /** Opaque token for CLI/MCP follow-up calls. */
   refToken?: string;
+}
+
+function cutAt(oldestDateRead: string | undefined): Truncation {
+  return oldestDateRead ? { oldestDateRead } : {};
 }
 
 function detailUrl(ref: LabDetailRef): string {
@@ -166,7 +171,8 @@ export class ClalitReaders {
 
   /**
    * listLabs — GET LabsTestList.aspx, the date filter via btnGetTestsAcc (whole history by default),
-   * then walk PagerLink-N until the last page (~5 rows/page).
+   * then walk PagerLink-N until the last page (~5 rows/page),
+   * up to LABS_LIST_MAX_PAGES pages; `onTruncated` is told when there were more.
    */
   async listLabs(options: ListLabsOptions = {}): Promise<ListedLab[]> {
     this.transport.assertNotIdleExpired();
@@ -200,9 +206,12 @@ export class ClalitReaders {
         });
       }
 
-      if (pagesFetched >= LABS_LIST_MAX_PAGES) break;
       const nextPage = nextLabPagerPage(html, currentPage);
       if (nextPage === undefined) break;
+      if (pagesFetched >= LABS_LIST_MAX_PAGES) {
+        options.onTruncated?.(cutAt(oldestDate(collected.map((r) => r.date))));
+        break;
+      }
 
       const state = listFormState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
@@ -271,7 +280,8 @@ export class ClalitReaders {
 
   /**
    * listPrescriptions — GET PatientPrescriptionsex.aspx, the date filter (whole history by default),
-   * then walk gridPager via __EVENTARGUMENT until the last page.
+   * then walk gridPager via __EVENTARGUMENT until the last page,
+   * up to PRESCRIPTIONS_LIST_MAX_PAGES pages; `onTruncated` is told when there were more.
    */
   async listPrescriptions(options: ListPrescriptionsOptions = {}): Promise<PrescriptionListItem[]> {
     this.transport.assertNotIdleExpired();
@@ -303,9 +313,13 @@ export class ClalitReaders {
         byPrescriptionNo.set(item.prescriptionNo, item);
       }
 
-      if (pagesFetched >= PRESCRIPTIONS_LIST_MAX_PAGES) break;
       const nextPage = nextPrescriptionPagerPage(html, currentPage);
       if (nextPage === undefined) break;
+      if (pagesFetched >= PRESCRIPTIONS_LIST_MAX_PAGES) {
+        const dates = [...byPrescriptionNo.values()].flatMap((p) => p.medicines.map((m) => m.medicineStartDate));
+        options.onTruncated?.(cutAt(oldestDate(dates)));
+        break;
+      }
 
       const state = listFormState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
@@ -506,7 +520,21 @@ export class ClalitReaders {
     const parse = (html: string) => parseRecordGridHtml(html, source.id);
     const page = await readPage(await this.transport.request(url));
     const search = source.search;
-    if (!search) return this.#walkRecordPager(url, source, page, {}, parse, options.onPage);
+    // One entry per pager walk that stopped at the limit: its oldest date.
+    const cuts: Array<string | undefined> = [];
+    const onCut = (oldest: string | undefined) => void cuts.push(oldest);
+    /**
+     * Each cut search is complete only from its own oldest date on, so the newest of those holds for all of them;
+     * a cut search without a readable date leaves no date to name.
+     */
+    const reportCuts = () => {
+      if (cuts.length) options.onTruncated?.(cutAt(cuts.includes(undefined) ? undefined : newestDate(cuts)));
+    };
+    if (!search) {
+      const rows = await this.#walkRecordPager(url, source, page, {}, parse, onCut, options.onPage);
+      reportCuts();
+      return rows;
+    }
 
     const fanOut = search.fanOutSelect ? hospitalOptions(page, search.fanOutSelect) : [undefined];
     const from = options.fromDate ?? search.minDate;
@@ -535,7 +563,7 @@ export class ClalitReaders {
           body: buildPostBackBody(cleanState, fields, search.submit, ""),
         });
         const html = await readPage(response);
-        return this.#walkRecordPager(url, source, html, fields, parse, onPage);
+        return this.#walkRecordPager(url, source, html, fields, parse, onCut, onPage);
       };
       // A pager source is asked for its whole range at once (its pager is walked); when the portal answers its
       // own "temporary fault" for a range that wide, the range is halved until it answers.
@@ -549,16 +577,18 @@ export class ClalitReaders {
         collected.push(decorate(row));
       }
     }
+    reportCuts();
     return collected;
   }
 
-  /** Follows a grid's pager links, re-posting the search fields each time. */
+  /** Follows a grid's pager links, re-posting the search fields each time; `onCut` when the limit left pages unread. */
   async #walkRecordPager(
     url: string,
     source: NonNullable<ReturnType<typeof recordSource>>,
     firstHtml: string,
     fields: Record<string, string>,
     parse: (html: string) => RecordRow[],
+    onCut: (oldest: string | undefined) => void,
     onPage?: (rows: RecordRow[]) => Promise<void>,
   ): Promise<RecordRow[]> {
     const rows = parse(firstHtml);
@@ -581,6 +611,7 @@ export class ClalitReaders {
       rows.push(...pageRows);
       current = next;
     }
+    if (nextRecordPagerPage(html, source, current) !== undefined) onCut(oldestDate(rows.map((r) => r.date)));
     return rows;
   }
 
@@ -602,6 +633,8 @@ export class ClalitReaders {
     let html = await readPage(response);
     const rows = parseReferralsHtml(html);
     const seen = new Set(rows.map((r) => r.ref?.actionUrl ?? JSON.stringify(r.fields)));
+    // A pager that answers with rows already read is stuck: nothing more can be reached, so it is not a cut.
+    let stalled = false;
     for (let pages = 1; pages < LABS_LIST_MAX_PAGES && referralsHaveNextPage(html); pages++) {
       state = listFormState(html);
       response = await this.transport.request(url, {
@@ -618,8 +651,12 @@ export class ClalitReaders {
         rows.push(row);
         added++;
       }
-      if (added === 0) break;
+      if (added === 0) {
+        stalled = true;
+        break;
+      }
     }
+    if (!stalled && referralsHaveNextPage(html)) options.onTruncated?.(cutAt(oldestDate(rows.map((r) => r.date))));
     return rows;
   }
 
