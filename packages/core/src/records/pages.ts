@@ -103,7 +103,7 @@ export function apiDate(value: unknown): string | undefined {
  * are unwrapped. An array gives one row per element; an object one row;
  * status-only answers ("no data") give none. Every scalar is kept as text under
  * its own key; dates are also surfaced as the row's `date`. An answer that is
- * not JSON is an error, never an empty list.
+ * not JSON, or is a bare number or boolean, is an error, never an empty list.
  */
 export function parseApiJson(text: string, sourceId: string): RecordRow[] {
   let value: unknown = text.trim();
@@ -118,7 +118,8 @@ export function parseApiJson(text: string, sourceId: string): RecordRow[] {
       break;
     }
   }
-  if (notJson) {
+  // A bare number or `false` is not "nothing on record" either.
+  if (notJson || typeof value === "number" || typeof value === "boolean") {
     assertNotFailedPage(text);
     throw new ParseError("API_ANSWER_SHAPE", `The portal did not answer with data. ${NOTHING_READ}`);
   }

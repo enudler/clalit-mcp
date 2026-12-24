@@ -205,7 +205,7 @@ describe("pages of their own shape", () => {
   });
 
   test("api json: an answer that is not JSON is an error, an empty one is an empty list", () => {
-    for (const bad of ["<html><body>nope</body></html>", "", "  ", '[{"RecordId":', JSON.stringify("<html></html>")]) {
+    for (const bad of ["<html><body>nope</body></html>", "", "  ", '[{"RecordId":', JSON.stringify("<html></html>"), "false", "true", "0", "7", JSON.stringify("false")]) {
       expect(() => parseApiJson(bad, "vaccinations")).toThrow(expect.objectContaining({ code: "API_ANSWER_SHAPE" }));
     }
     for (const empty of ["null", "[]", "{}", '""', '{"Results":"[]"}']) expect(parseApiJson(empty, "vaccinations")).toEqual([]);
