@@ -9,7 +9,7 @@
  *   CLALIT_LOGIN_URL   the link handed out, when the page is reached through a
  *                      reverse proxy (default http://localhost:<port>/); when
  *                      set, the page starts with the server instead of on the
- *                      first sign-in request
+ *                      first sign-in request (over HTTP it always does)
  *
  * The ID, CAPTCHA and SMS code are typed on that page only. The model is only
  * ever given its link.

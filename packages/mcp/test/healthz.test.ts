@@ -1,8 +1,10 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { runLoginHttp } from "@clalit/cli/http-login";
 import { SessionManager } from "../src/session.js";
@@ -86,4 +88,23 @@ test("while a sign-in runs: /healthz is not forwarded to the sign-in page", asyn
   await fetch(new URL("sign-in", url), { method: "POST", redirect: "manual", body: new URLSearchParams({ csrf }) });
   expect(runLoginHttp).toHaveBeenCalled();
   expect(await get(url, "healthz")).toEqual(OK);
+});
+
+test("--http: the sign-in front listens from boot, with no sign-in link set and no tool called", async () => {
+  const port = await freePort();
+  const child = spawn(process.execPath, ["--import", "tsx", "packages/cli/src/main.ts", "mcp", "--http"], {
+    cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+    env: {
+      ...process.env,
+      CLALIT_MCP_TOKEN: "t".repeat(32),
+      CLALIT_MCP_PORT: String(await freePort()),
+      CLALIT_LOGIN_PORT: String(port),
+    },
+    stdio: "ignore",
+  });
+  try {
+    await vi.waitFor(async () => expect(await get(`http://127.0.0.1:${port}/`, "healthz")).toEqual(OK), { timeout: 15_000, interval: 100 });
+  } finally {
+    child.kill();
+  }
 });
