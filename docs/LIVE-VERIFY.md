@@ -24,11 +24,12 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
    ```
 7. If HTML shape differs from fixtures, save a **sanitized** HTML sample (strip names/IDs/values) and open a PR to adjust parsers.
 8. Delete `/tmp/clalit-lab.pdf` when done. Never commit it.
-9. Empty lists. Both empty marks are confirmed on the live portal (2026-12-24):
+9. Empty lists. These empty marks are confirmed on the live portal (2026-12-24):
    - no prescriptions: a visible `.NoPrescriptionFound` element (seen after the date filter, with no valid prescriptions and expired ones left out). `prescriptions --json` answers `[]`.
    - no lab orders: a visible `.NoLabOrdersFound` element. `lab-orders --json` answers `[]`.
+   - no referrals: a visible `MedicalReferralsList_lblNoResultsMessage` element (MedicalReferrals.aspx, status 200). The same page carries `lblNoDataMessage` and `lblTechErrorMessage`, both hidden with class `DisplayNone`. `records --source referrals --json` answers `[]`.
 
-   `PRESCRIPTIONS_LIST_SHAPE` or `LAB_ORDERS_LIST_SHAPE` on a member with nothing to list means the portal's page has changed.
+   `PRESCRIPTIONS_LIST_SHAPE`, `LAB_ORDERS_LIST_SHAPE` or `REFERRALS_LIST_SHAPE` on a member with nothing to list means the portal's page has changed.
 
 ## Blockers to expect
 
