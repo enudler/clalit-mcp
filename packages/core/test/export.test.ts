@@ -359,7 +359,7 @@ describe("exportAll with lists cut at the page limit", () => {
   test("the commands read for the same family member", async () => {
     const sink = new MemorySink();
     await exportAll(cutClient(), sink, { ...clock, member: "Kid" });
-    const lines = (sink.files.get("README.md") as string).split("\n").filter((l) => l.includes("Older rows:"));
+    const lines = (sink.files.get("README.md") as string).split("\n").filter((l) => l.includes("packages/cli/src/main.ts"));
     expect(lines).toHaveLength(3);
     for (const line of lines) expect(line).toContain("--member Kid`");
   });
