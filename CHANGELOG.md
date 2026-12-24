@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+- **Cancelling and booking** (appointments and pharmacy visits) report done only once the visits list is proven to have come back: a cancel followed by an error page, an unrelated page, a redirect or an answer with no list used to read as done. A booking or cancel request that times out or gets an unreadable answer now says the outcome is unknown and to check `list_appointments` / `list_pharmacy_visits` before trying again.
 - **Docker health check**: the image asks `/healthz` on the sign-in port (`CLALIT_LOGIN_PORT`). Healthy means the server process answers, signed in or not; nothing is sent to Clalit.
 - **`/healthz`** (MCP): now returns only `{"ok":true}` (the `clalit` sign-in state is gone), to any host name, also while a sign-in is running.
 - **MCP over HTTP**: the sign-in page starts with the server, not on the first sign-in request.

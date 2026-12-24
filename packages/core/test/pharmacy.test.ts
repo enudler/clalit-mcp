@@ -5,13 +5,14 @@ import { describe, expect, test } from "vitest";
 import type { ClalitAppointments } from "../src/appointments.js";
 import { MYVISIT_API_ORIGIN, MYVISIT_ORIGIN, PORTAL_ORIGIN } from "../src/constants.js";
 import type { FamilyScope } from "../src/family.js";
+import { UpstreamError } from "../src/errors.js";
 import { ClalitPharmacy } from "../src/pharmacy.js";
 import { ClalitTransport } from "../src/transport.js";
 
 const HANDOVER = `${MYVISIT_ORIGIN}/ClalitMyVisit/#!/home/provider/94?organizationGuid=g&token=t&s=k`;
 const BUNDLE = `globalParams={ClalitOrganizationId:94,ApplicationName:'app',ApplicationAPIKey:'key',baseUrl:'${MYVISIT_API_ORIGIN}/CentralAPI'};`;
 
-function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean; serverError?: boolean; noVisitId?: boolean } = {}) {
+function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean; serverError?: boolean; noVisitId?: boolean; listAfterWrite?: () => Response; writeTimesOut?: boolean } = {}) {
   let visit = options.visit ?? false;
   const requests: string[] = [];
   const ok = (Results: unknown) => new Response(JSON.stringify({ Success: true, Results }), { headers: { "content-type": "application/json" } });
@@ -33,6 +34,7 @@ function booking(options: { handover?: string; visit?: boolean; bookTakes?: bool
       if (path === "/SearchAvailableDates") return ok([{ calendarDate: "2026-12-21T00:00:00", calendarId: 5 }]);
       if (path === "/SearchAvailableSlots") return ok(visit ? [{ Time: 1030 }] : [{ Time: 485 }, { Time: 1030 }]);
       if (path === "/VisitGetFuture") {
+        if (options.listAfterWrite && requests.some((r) => /^\/Appointment/.test(r))) return options.listAfterWrite();
         const elsewhere = { VisitId: 1, OrganizationId: 7, ReferenceDate: "2026-12-25T10:00:00", LocationName: "Somewhere else" };
         return ok([elsewhere, ...(visit ? [{ VisitId: 9, OrganizationId: 94, ReferenceDate: "2026-12-21T08:05:00", LocationName: "מרפאת מערב", CancellationAllowed: false }] : [])]);
       }
@@ -41,6 +43,7 @@ function booking(options: { handover?: string; visit?: boolean; bookTakes?: bool
       if (path === "/AppointmentSet") {
         if (options.captcha) return new Response("{}", { status: 429 });
         if (options.bookTakes !== false) visit = true;
+        if (options.writeTimesOut) throw new UpstreamError("TIMEOUT");
         if (options.answerLost) throw new Error("socket hang up");
         if (options.serverError) return new Response(`{"Message":"An error has occurred."}`, { status: 500 });
         if (options.noVisitId) return ok(null);
@@ -48,6 +51,7 @@ function booking(options: { handover?: string; visit?: boolean; bookTakes?: bool
       }
       if (path === "/AppointmentCancel") {
         if (options.cancelTakes !== false) visit = false;
+        if (options.writeTimesOut) throw new UpstreamError("TIMEOUT");
         return ok({});
       }
       return ok(null);
@@ -181,5 +185,57 @@ describe("pharmacy visits", () => {
     expect(await b.pharmacy.cancel(undefined, when, true, preview.summary)).toMatchObject({ done: true });
     await expect(booking({ visit: true, cancelTakes: false }).pharmacy.cancel(undefined, when, true)).rejects.toThrow(/still listed/);
     await expect(booking({ visit: true, cancellable: false }).pharmacy.cancel(undefined, when, true)).rejects.toThrow(/does not offer cancelling/);
+  });
+
+  const raw = (body: unknown, status = 200) => () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  const writes = (requests: string[]) => requests.filter((r) => /^\/Appointment(Set|Cancel)$/.test(r));
+
+  test.each([
+    ["no Results", raw({ Success: true })],
+    ["null Results", raw({ Success: true, Results: null })],
+    ["Results that are no array", raw({ Success: true, Results: {} })],
+    ["a row without a visit id", raw({ Success: true, Results: [{}] })],
+    ["a null row", raw({ Success: true, Results: [null] })],
+    ["a 500", raw({ Success: true, Results: [] }, 500)],
+    ["a 201", raw({ Success: true, Results: [] }, 201)],
+    ["something that is not JSON", raw("<html></html>")],
+    ["a refusal", raw({ Success: false })],
+  ])("a list answered with %s after a cancel leaves the outcome unknown", async (_, listAfterWrite) => {
+    const b = booking({ visit: true, cancelTakes: false, listAfterWrite });
+    await expect(b.pharmacy.cancel(undefined, when, true)).rejects.toThrow(/outcome is not known.*check list_pharmacy_visits/);
+    expect(writes(b.requests)).toHaveLength(1);
+  });
+
+  test("an empty list, or one holding only another visit, confirms a cancel", async () => {
+    for (const Results of [[], [{ VisitId: 1 }]]) {
+      const b = booking({ visit: true, listAfterWrite: raw({ Success: true, Results }) });
+      expect(await b.pharmacy.cancel(undefined, when, true)).toMatchObject({ done: true });
+      expect(writes(b.requests)).toHaveLength(1);
+    }
+  });
+
+  test("a cancelled visit listed again without its organization is still listed", async () => {
+    const b = booking({ visit: true, listAfterWrite: raw({ Success: true, Results: [{ VisitId: 9 }] }) });
+    await expect(b.pharmacy.cancel(undefined, when, true)).rejects.toThrow(/still listed/);
+    expect(writes(b.requests)).toHaveLength(1);
+  });
+
+  test("another organization's visit at the same time does not confirm a booking answered without an id", async () => {
+    const elsewhere = { VisitId: 1, OrganizationId: 7, ReferenceDate: "2026-12-21T08:05:00" };
+    const b = booking({ noVisitId: true, listAfterWrite: raw({ Success: true, Results: [elsewhere] }) });
+    await expect(b.pharmacy.book(undefined, where, when, true)).rejects.toThrow(/Do not book again/);
+    expect(writes(b.requests)).toHaveLength(1);
+  });
+
+  test("a booking or cancel that times out names the list to check, and does not say to try again", async () => {
+    for (const [b, run] of [
+      [booking({ writeTimesOut: true }), (p: ClalitPharmacy) => p.book(undefined, where, when, true)],
+      [booking({ visit: true, writeTimesOut: true }), (p: ClalitPharmacy) => p.cancel(undefined, when, true)],
+    ] as const) {
+      const err = await run(b.pharmacy).then(() => undefined, (e: Error) => e);
+      expect(err?.message).toMatch(/outcome is not known \(the request timed out\).*check list_pharmacy_visits/);
+      expect(err?.message).not.toMatch(/Try again|stable network/);
+      expect(writes(b.requests)).toHaveLength(1);
+    }
   });
 });
