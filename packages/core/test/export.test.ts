@@ -342,7 +342,7 @@ describe("exportAll with lists cut at the page limit", () => {
     expect(sink.files.has("lab-orders/list.json")).toBe(true);
     const readme = sink.files.get("README.md") as string;
     expect(readme).toContain("## Lists that are not complete");
-    expect(readme).toContain("`npx tsx packages/cli/src/main.ts export --only labs --to 05.03.2019 --out ~/clalit-older-results`");
+    expect(readme).toContain("`npx tsx packages/cli/src/main.ts export --only labs --to 05.03.2019 --out ~/clalit-older-results-05.03.2019`");
     expect(readme).toContain("`npx tsx packages/cli/src/main.ts prescriptions --include-expired --json`");
     expect(readme).toContain("`npx tsx packages/cli/src/main.ts records --source imaging_clinics --to 17.05.2026 --json`");
 
@@ -354,6 +354,40 @@ describe("exportAll with lists cut at the page limit", () => {
     expect(sink.json("labs/list.json")).not.toHaveProperty("truncated");
     expect(sink.files.get("README.md")).not.toContain("Lists that are not complete");
     expect(sink.files.get("README.md")).toContain("every row of the results list");
+  });
+
+  test("an older export that is cut too goes to another folder", async () => {
+    const command = async (oldestDateRead: string) => {
+      const { client } = fakeClient();
+      const sink = new MemorySink();
+      await exportAll(
+        { ...client, listLabs: (options) => (options?.onTruncated?.({ oldestDateRead }), client.listLabs(options)) },
+        sink,
+        { ...clock, only: ["labs"] },
+      );
+      return /--out (\S+?)`/.exec(sink.files.get("README.md") as string)?.[1];
+    };
+    expect(await command("05.03.2019")).toBe("~/clalit-older-results-05.03.2019");
+    expect(await command("11.07.2012")).toBe("~/clalit-older-results-11.07.2012");
+  });
+
+  test("a prescription list's oldest start date is not how far back it was read", async () => {
+    const { client } = fakeClient();
+    const sink = new MemorySink();
+    const lines: string[] = [];
+    await exportAll(
+      { ...client, listPrescriptions: (options) => (options?.onTruncated?.({ oldestDateRead: "01.01.2012" }), client.listPrescriptions(options)) },
+      sink,
+      { ...clock, only: ["prescriptions"], log: (line) => lines.push(line) },
+    );
+    const readme = sink.files.get("README.md") as string;
+    for (const text of [readme, lines.join("\n")]) {
+      expect(text).toContain("01.01.2012 is only the oldest medicine start date seen, not how far back the read reached");
+      expect(text).toContain("narrower date ranges that overlap, dropping repeated prescriptions by prescriptionNo");
+      expect(text).not.toContain("complete back to");
+    }
+    expect(readme).toContain("`npx tsx packages/cli/src/main.ts prescriptions --include-expired --json`");
+    expect(readme).not.toContain("--to 01.01.2012");
   });
 
   test("the commands read for the same family member", async () => {

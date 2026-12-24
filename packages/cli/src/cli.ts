@@ -12,7 +12,8 @@ import {
   exportName,
   ReauthenticationRequired,
   truncationFields,
-  completeBackTo,
+  cutNote,
+  listKind,
   type Truncation,
 } from "@clalit/core";
 import { writeFile } from "node:fs/promises";
@@ -415,7 +416,10 @@ export async function runCli(args: string[]): Promise<number> {
         });
         const width = Math.max(0, ...Object.keys(report.folders).map((k) => k.length));
         for (const [folder, n] of Object.entries(report.folders).sort()) console.log(`  ${folder.padEnd(width)}  ${String(n).padStart(4)} ${n === 1 ? "file" : "files"}`);
-        for (const t of report.truncated) console.log(`  not complete: ${t.where}: stopped at the page limit${t.oldestDateRead ? `, ${completeBackTo(t.oldestDateRead)}` : ""} (see README.md)`);
+        for (const t of report.truncated) {
+          const note = cutNote(t.oldestDateRead, listKind(t.where));
+          console.log(`  not complete: ${t.where}: stopped at the page limit${note ? `, ${note}` : ""} (see README.md)`);
+        }
         for (const p of report.problems) console.log(`  problem: ${p.where}: ${p.what}`);
         console.log(`${report.problems.length ? report.problems.length + " problems; " : ""}export in ${dir}`);
         return report.stopped ? 3 : 0;

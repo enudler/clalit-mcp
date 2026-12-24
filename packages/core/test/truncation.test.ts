@@ -196,6 +196,21 @@ describe("several searches", () => {
   });
 });
 
+test("one medicine that started long ago does not say how far back a prescription list was read", async () => {
+  const { readers } = portal(({ page }) => {
+    const html = rxPage(page, 60).replace(/data-medicineStartDate="[^"]*"/g, 'data-medicineStartDate="15/06/2024;"');
+    return page === 1 ? html.replace("15/06/2024", "01/01/2012") : html;
+  });
+  const cuts: Truncation[] = [];
+  await readers.listPrescriptions({ onTruncated: (c) => cuts.push(c) });
+  expect(cuts).toEqual([{ oldestDateRead: "01.01.2012" }]);
+  const { advice } = truncationFields(cuts[0], "prescriptions");
+  expect(advice).not.toContain("complete back to");
+  expect(advice).not.toContain("(--to) 01.01.2012");
+  expect(advice).toContain("01.01.2012 is only the oldest medicine start date seen");
+  expect(advice).toContain("narrower date ranges (fromDate/toDate, --from/--to) that overlap");
+});
+
 describe("truncation helpers", () => {
   test("dates are read in both forms and compared across years", () => {
     expect(oldestDate(["01.01.2020", "31/12/2019;", undefined, "", "not a date"])).toBe("31.12.2019");
@@ -209,7 +224,8 @@ describe("truncation helpers", () => {
     expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).toContain("toDate (--to) 05.03.2019");
     expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).toContain("complete back to about 05.03.2019; older entries may be missing");
     expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).not.toContain("prescriptionNo");
-    expect(truncationFields({ oldestDateRead: "05.03.2019" }, "prescriptions").advice).toContain("drop repeated prescriptions by prescriptionNo");
+    expect(truncationFields({ oldestDateRead: "05.03.2019" }, "prescriptions").advice).toContain("dropping repeated prescriptions by prescriptionNo");
+    expect(truncationFields({}, "prescriptions").advice).toContain("dropping repeated prescriptions by prescriptionNo");
     const undated = truncationFields({});
     expect(undated).not.toHaveProperty("oldestDateRead");
     expect(undated.truncated).toBe(true);

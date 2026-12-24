@@ -38,17 +38,32 @@ export function completeBackTo(date: string): string {
   return `complete back to about ${date}; older entries may be missing`;
 }
 
-/** A prescription row shows no date of its own, so the advice from its medicines' dates needs a margin. */
-export const PRESCRIPTION_DATE_CAVEAT =
-  "For prescriptions this date is the medicine's start date, which can be older than the date the portal filters on: overlap the next range (a later toDate) and drop repeated prescriptions by prescriptionNo.";
+/**
+ * A prescription has no date of its own, only its medicines' start dates, and one old medicine would set the
+ * oldest of them. So that date says nothing about how far back the read reached, and is no `toDate` to ask with.
+ */
+function startDateOnly(date: string): string {
+  return `${date} is only the oldest medicine start date seen, not how far back the read reached`;
+}
+
+const OVERLAPPING_RANGES = "that overlap, dropping repeated prescriptions by prescriptionNo";
+
+/** What to say about a cut list beside the fact that it was cut; nothing for an undated list of another kind. */
+export function cutNote(date: string | undefined, list?: "prescriptions"): string | undefined {
+  if (list !== "prescriptions") return date ? completeBackTo(date) : undefined;
+  return `${date ? `${startDateOnly(date)}; ` : ""}ask again in narrower date ranges ${OVERLAPPING_RANGES}`;
+}
 
 /** `{}` when not cut; otherwise the fields a caller adds to its answer. */
 export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; advice?: string } {
   if (!cut) return {};
   const { oldestDateRead } = cut;
-  const next = oldestDateRead
-    ? `The list is ${completeBackTo(oldestDateRead)}. Ask for a narrower date range, for example with toDate (--to) ${oldestDateRead}, to reach them.${list === "prescriptions" ? ` ${PRESCRIPTION_DATE_CAVEAT}` : ""}`
-    : "Ask for a narrower date range (fromDate/toDate, --from/--to).";
+  const next =
+    list === "prescriptions"
+      ? `${oldestDateRead ? `oldestDateRead ${startDateOnly(oldestDateRead)}. ` : ""}Ask again in narrower date ranges (fromDate/toDate, --from/--to) ${OVERLAPPING_RANGES}.`
+      : oldestDateRead
+        ? `The list is ${completeBackTo(oldestDateRead)}. Ask for a narrower date range, for example with toDate (--to) ${oldestDateRead}, to reach them.`
+        : "Ask for a narrower date range (fromDate/toDate, --from/--to).";
   return {
     truncated: true,
     ...(oldestDateRead ? { oldestDateRead } : {}),

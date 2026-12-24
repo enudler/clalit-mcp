@@ -23,7 +23,7 @@ import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
 import type { ListedLab, ListedLabOrder } from "../readers.js";
-import { completeBackTo, PRESCRIPTION_DATE_CAVEAT, type Truncation } from "../truncation.js";
+import { cutNote, type Truncation } from "../truncation.js";
 import { PACKAGE_VERSION } from "../version.js";
 
 /** What the export reads: the readers' list and detail calls, nothing that writes. */
@@ -177,7 +177,8 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const noteCut = (where: string, cut: Truncation | undefined) => {
     if (!cut) return;
     truncated.push({ where, ...cut });
-    log(`  not complete: stopped at the page limit${cut.oldestDateRead ? `, ${completeBackTo(cut.oldestDateRead)}` : ""}`);
+    const note = cutNote(cut.oldestDateRead, listKind(where));
+    log(`  not complete: stopped at the page limit${note ? `, ${note}` : ""}`);
   };
   const putJson = async (rel: string, value: unknown) => {
     await sink.putJson(rel, value);
@@ -442,13 +443,21 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   return { folders, problems, truncated, stopped, withoutDocument };
 }
 
+/** The kind of a cut list, for the wording: a prescription list's date is not how far back it was read. */
+export function listKind(where: string): "prescriptions" | undefined {
+  return where.startsWith("prescriptions/") ? "prescriptions" : undefined;
+}
+
 /** The command that reads a cut list's older rows: `--from`/`--to` of `export` reach labs only. */
 function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: string | undefined): string {
-  const range = oldestDateRead ? ` --to ${oldestDateRead}` : "";
+  // A prescription list's date is no `--to`: the reader of the README picks the ranges.
+  const range = oldestDateRead && !listKind(where) ? ` --to ${oldestDateRead}` : "";
+  // Dated, so that the next older export does not write over this one.
+  const folder = `~/clalit-older-results${oldestDateRead ? `-${oldestDateRead}` : ""}`;
   const [section, source] = where.split("/");
   const command =
     section === "labs"
-      ? `export --only labs${range} --out ~/clalit-older-results`
+      ? `export --only labs${range} --out ${folder}`
       : section === "prescriptions"
         ? `prescriptions --include-expired${range} --json`
         : `records --source ${source}${range} --json`;
@@ -461,9 +470,9 @@ function incompleteSection(truncated: ExportTruncation[], member: string | undef
   if (truncated.length === 0) return "";
   const lines = truncated.map((t) => {
     const command = `\`${olderRowsCommand(t, member)}\``;
+    if (listKind(t.where)) return `- \`${t.where}\`: cut; ${cutNote(t.oldestDateRead, "prescriptions")}. Add \`--from\` and \`--to\` (dd.MM.yyyy) for each range to: ${command}`;
     if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
-    const caveat = t.where.startsWith("prescriptions/") ? ` ${PRESCRIPTION_DATE_CAVEAT}` : "";
-    return `- \`${t.where}\`: ${completeBackTo(t.oldestDateRead)}. Older rows: ${command}${caveat}`;
+    return `- \`${t.where}\`: ${cutNote(t.oldestDateRead)}. Older rows: ${command}`;
   });
   return `
 ## Lists that are not complete
