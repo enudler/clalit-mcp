@@ -66,6 +66,9 @@ describe("parsePrescriptionsListHtml", () => {
     const inHiddenParent = fixture.replace(/<div class="NoPrescriptionFound[^]*?<\/div>/, (el) => `<div style="display:none">${el}</div>`);
     expect(inHiddenParent).not.toBe(fixture);
     expect(() => parsePrescriptionsListHtml(inHiddenParent)).toThrow(shape);
+    const classHidden = fixture.replace('class="NoPrescriptionFound', 'class="DisplayNone NoPrescriptionFound');
+    expect(classHidden).not.toBe(fixture);
+    expect(() => parsePrescriptionsListHtml(classHidden)).toThrow(shape);
   });
 
   test("the portal's temporary fault wins over the empty mark", () => {
