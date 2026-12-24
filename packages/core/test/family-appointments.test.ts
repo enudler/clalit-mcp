@@ -13,7 +13,7 @@ const tab = (i: number, name: string, selected: boolean): string =>
  * A portal with a parent and two children. `switches` says whether a tab click
  * takes; `greets` is who the appointments application says it opened for.
  */
-function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean; visitTypeLink?: string; listFailsAfterWrite?: boolean } = {}) {
+function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean; visitTypeLink?: string; listFailsAfterWrite?: boolean; broken?: { path: string; status?: number; body?: string; afterWrite?: boolean } } = {}) {
   const names = ["Parent", "Kid", "Other"];
   let selected = 0;
   let visit = options.visit ?? false;
@@ -29,6 +29,10 @@ function portal(options: { switches?: boolean; greets?: string; slotLink?: strin
       const method = init.method ?? "GET";
       requests.push(`${method} ${url.pathname}`);
       const html = (body: string) => new Response(body, { headers: { "content-type": "text/html" } });
+      const broken = options.broken;
+      if (broken && url.pathname === broken.path && (!broken.afterWrite || requests.some((r) => /\/(Create|Cancel)\//.test(r)))) {
+        return new Response(broken.body ?? "", { status: broken.status ?? 200, headers: { "content-type": "text/html" } });
+      }
       if (url.pathname === HOME && method === "POST") {
         const target = new URLSearchParams(init.body).get("__EVENTTARGET") ?? "";
         if (options.switches !== false) selected = Number(/ctl0(\d)/.exec(target)![1]);
@@ -201,6 +205,32 @@ describe("appointments", () => {
     const p = portal();
     await expect(appointments(p).book("Kid", { kind: "family" }, booking, true)).rejects.toThrow(/No visit on 21.12.2026 at 17:10 is listed/);
     expect(creates(p)).toEqual(["GET /Zimunet/AvailableVisit/Create/abc"]);
+  });
+});
+
+describe("appointments lists on a failed page", () => {
+  const appointments = (p: ReturnType<typeof portal>) => new ClalitAppointments(p.transport, new FamilyScope(p.transport));
+  const fault = `<h2 class="greeting"><span>Parent</span></h2><div><span>תקלה זמנית. נסה שוב מאוחר יותר</span></div>`;
+  const lists = [
+    { name: "upcoming visits", path: "/Zimunet/", list: (a: ClalitAppointments) => a.list() },
+    { name: "specializations", path: "/Zimunet/Diary", list: (a: ClalitAppointments) => a.specializations() },
+    { name: "Smile services", path: "/Zimunet/SmileClinic/Index/ClalitSmile", list: (a: ClalitAppointments) => a.smileServices() },
+  ];
+
+  test.each(lists)("$name: a 500 page and a visible fault are errors", async ({ path, list }) => {
+    const down = portal({ broken: { path, status: 500, body: "<h1>Server Error</h1>" } });
+    await expect(list(appointments(down))).rejects.toMatchObject({ code: "UPSTREAM_ERROR", status: 500 });
+    const faulty = portal({ broken: { path, body: fault } });
+    await expect(list(appointments(faulty))).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+  });
+
+  test("a member with no visits still has none", async () => {
+    expect(await appointments(portal()).list()).toEqual([]);
+  });
+
+  test("a fault page after a cancellation does not confirm it", async () => {
+    const p = portal({ visit: true, broken: { path: "/Zimunet/", body: fault, afterWrite: true } });
+    await expect(appointments(p).cancel(undefined, { date: "21.12.2026", time: "17:10" }, true)).rejects.toThrow(/request was sent.*temporary fault.*list_appointments/);
   });
 });
 

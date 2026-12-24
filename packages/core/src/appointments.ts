@@ -13,7 +13,8 @@ import { PORTAL_ORIGIN } from "./constants.js";
 import { ClalitError, ParseError, ReauthenticationRequired } from "./errors.js";
 import { FamilyError, type FamilyScope } from "./family.js";
 import type { ClalitTransport } from "./transport.js";
-import { readText } from "./transport.js";
+import { assertPageStatus, readPage, readText } from "./transport.js";
+import { assertNotFailedPage } from "./webforms.js";
 
 const TAMUZ = "/OnlineWeb/Services/Tamuz/TamuzTransfer.aspx";
 const TAMUZ_HANDOVER = "/OnlineWeb/Services/Tamuz/TamuzTransferContentByService.aspx?MethodName=TransferWithAuth";
@@ -308,13 +309,13 @@ export class ClalitAppointments {
   ) {}
 
   list(member?: string): Promise<Visit[]> {
-    return this.family.run(member, async (selected) => parseVisits(await this.#enter(selected)).map(({ cancelLink: _, ...visit }) => visit));
+    return this.family.run(member, async (selected) => this.#visits(await this.#enter(selected)).map(({ cancelLink: _, ...visit }) => visit));
   }
 
   specializations(member?: string): Promise<Specialization[]> {
     return this.family.run(member, async (selected) => {
       await this.#enter(selected);
-      return parseSpecializations(await this.#page(DIARY)).items.map(({ code, name }) => ({ code, name }));
+      return (await this.#form(DIARY)).items.map(({ code, name }) => ({ code, name }));
     });
   }
 
@@ -331,7 +332,7 @@ export class ClalitAppointments {
   smileServices(member?: string): Promise<Specialization[]> {
     return this.family.run(member, async (selected) => {
       await this.#enter(selected);
-      return parseSpecializations(await this.#page(SMILE)).items.map(({ code, name }) => ({ code, name }));
+      return (await this.#form(SMILE)).items.map(({ code, name }) => ({ code, name }));
     });
   }
 
@@ -358,7 +359,7 @@ export class ClalitAppointments {
   book(member: string | undefined, target: SlotTarget, request: BookRequest, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
       const date = pad(request.date);
-      if (parseVisits(await this.#enter(selected)).some((v) => v.date === date && v.time === request.time)) {
+      if (this.#visits(await this.#enter(selected)).some((v) => v.date === date && v.time === request.time)) {
         throw new AppointmentError(`There is already a visit on ${date} at ${request.time}.`);
       }
       const visitType = request.visitType ?? "clinic";
@@ -416,7 +417,7 @@ export class ClalitAppointments {
   cancel(member: string | undefined, selector: VisitSelector, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
       const date = pad(selector.date);
-      const matches = parseVisits(await this.#enter(selected)).filter(
+      const matches = this.#visits(await this.#enter(selected)).filter(
         (v) => v.date === date && v.time === selector.time && (!selector.doctor || sameName(v.doctor, selector.doctor)),
       );
       if (matches.length !== 1) throw new AppointmentError(`${matches.length || "No"} upcoming visit(s) on ${date} at ${selector.time}.`);
@@ -453,9 +454,24 @@ export class ClalitAppointments {
     });
   }
 
+  /** The home page's upcoming visits; none only on a page that did not fail, so a cancellation is not "confirmed" by a fault. */
+  #visits(home: string): LinkedVisit[] {
+    const visits = parseVisits(home);
+    if (visits.length === 0) assertNotFailedPage(home);
+    return visits;
+  }
+
+  /** A search page and what can be picked on it. */
+  async #form(path: string): Promise<ReturnType<typeof parseSpecializations>> {
+    const page = await this.#page(path);
+    const form = parseSpecializations(page);
+    if (form.items.length === 0) assertNotFailedPage(page);
+    return form;
+  }
+
   async #visitsAfterWrite(): Promise<LinkedVisit[]> {
     try {
-      return parseVisits(await this.#page(ZIMUNET_HOME));
+      return this.#visits(await this.#page(ZIMUNET_HOME));
     } catch (err) {
       throw new AppointmentError(`The request was sent, but the appointments list could not be read afterwards (${err instanceof Error ? err.message : "unknown error"}). Check list_appointments before trying again.`);
     }
@@ -482,7 +498,10 @@ export class ClalitAppointments {
       body: body.toString(),
     });
     await res.arrayBuffer();
-    const home = await this.#page(ZIMUNET_HOME);
+    // An error status is refused here; a redirect carries no greeting, which asks to sign in again.
+    const landing = await this.#request(ZIMUNET_HOME);
+    const home = await readText(landing);
+    if (landing.status >= 400) assertPageStatus(landing.status);
     const greeted = parseGreetingName(home);
     if (!greeted) throw new ReauthenticationRequired();
     if (expected !== undefined && greeted !== expected) {
@@ -553,7 +572,7 @@ export class ClalitAppointments {
   }
 
   async #search(query: DoctorSearch): Promise<{ summary: string; doctors: LinkedDoctor[] }> {
-    const form = parseSpecializations(await this.#page(DIARY));
+    const form = await this.#form(DIARY);
     const wanted = text(query.specialization);
     const spec = form.items.find((s) => s.code === wanted || s.name === wanted);
     if (!spec) throw new AppointmentError(`Unknown specialization "${wanted}". Known: ${form.items.map((s) => s.name).join(", ")}.`);
@@ -570,7 +589,7 @@ export class ClalitAppointments {
   }
 
   async #searchSmile(query: SmileSearch): Promise<{ summary: string; pages: number; clinics: Array<SmileClinic & { link?: string }> }> {
-    const form = parseSpecializations(await this.#page(SMILE));
+    const form = await this.#form(SMILE);
     const wanted = text(query.service);
     const service = form.items.find((s) => s.code === wanted || s.name === wanted);
     if (!service) throw new AppointmentError(`Unknown Clalit Smile service "${wanted}". Offered to this member: ${form.items.map((s) => s.name).join(", ") || "none"}.`);
@@ -611,7 +630,7 @@ export class ClalitAppointments {
   }
 
   async #page(path: string): Promise<string> {
-    return readText(await this.#request(path));
+    return readPage(await this.#request(path));
   }
 
   async #ajax(path: string, body?: URLSearchParams): Promise<AjaxAnswer> {
