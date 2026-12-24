@@ -42,6 +42,13 @@ export class AppointmentError extends ClalitError {
   }
 }
 
+/** A write was sent and nothing proves what came of it: it is not to be sent again before the list is checked. */
+export function unknownOutcome(err: unknown, listTool: "list_appointments" | "list_pharmacy_visits"): AppointmentError {
+  // A timeout's own text says to try again, which is the one thing not to do here.
+  const reason = err instanceof ClalitError && err.code === "TIMEOUT" ? "the request timed out" : err instanceof Error ? err.message : "unknown error";
+  return new AppointmentError(`The request was sent, but its outcome is not known (${reason}). It may have gone through: check ${listTool} before trying again.`);
+}
+
 export interface Visit {
   date: string;
   time: string;
@@ -358,7 +365,9 @@ export class ClalitAppointments {
   book(member: string | undefined, target: SlotTarget, request: BookRequest, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
       const date = pad(request.date);
-      if (parseVisits(await this.#enter(selected)).some((v) => v.date === date && v.time === request.time)) {
+      const home = await this.#enter(selected);
+      const greeted = parseGreetingName(home);
+      if (parseVisits(home).some((v) => v.date === date && v.time === request.time)) {
         throw new AppointmentError(`There is already a visit on ${date} at ${request.time}.`);
       }
       const visitType = request.visitType ?? "clinic";
@@ -403,7 +412,7 @@ export class ClalitAppointments {
       refuseMove(createLink);
       const answer = await this.#ajax(this.#link(createLink, CREATE_PATH));
 
-      const visit = (await this.#visitsAfterWrite()).find((v) => v.date === date && v.time === slot.time);
+      const visit = (await this.#visitsAfterWrite(greeted)).find((v) => v.date === date && v.time === slot.time);
       if (!visit) {
         throw new AppointmentError(`No visit on ${date} at ${slot.time} is listed after the request. The portal said: ${said(answer) || "nothing"}. Check the appointments list before trying again.`);
       }
@@ -416,7 +425,9 @@ export class ClalitAppointments {
   cancel(member: string | undefined, selector: VisitSelector, execute: boolean, shown?: string): Promise<ChangeResult> {
     return this.family.run(member, async (selected) => {
       const date = pad(selector.date);
-      const matches = parseVisits(await this.#enter(selected)).filter(
+      const home = await this.#enter(selected);
+      const greeted = parseGreetingName(home);
+      const matches = parseVisits(home).filter(
         (v) => v.date === date && v.time === selector.time && (!selector.doctor || sameName(v.doctor, selector.doctor)),
       );
       if (matches.length !== 1) throw new AppointmentError(`${matches.length || "No"} upcoming visit(s) on ${date} at ${selector.time}.`);
@@ -431,7 +442,7 @@ export class ClalitAppointments {
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The visit changed since the preview. It would now be: ${summary}. Preview again.`);
 
       const answer = await this.#ajax(this.#link(confirm, CANCEL_PATH));
-      const still = (await this.#visitsAfterWrite()).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
+      const still = (await this.#visitsAfterWrite(greeted)).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
       if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
       return { done: true, ...(selected ? { member: selected } : {}), summary };
     });
@@ -453,11 +464,20 @@ export class ClalitAppointments {
     });
   }
 
-  async #visitsAfterWrite(): Promise<LinkedVisit[]> {
+  /**
+   * The visits list after a write. A visit missing from a page proves nothing unless
+   * the page is the list: status 200, the same member greeted, the future visits section.
+   */
+  async #visitsAfterWrite(greeted: string): Promise<LinkedVisit[]> {
     try {
-      return parseVisits(await this.#page(ZIMUNET_HOME));
+      const res = await this.#request(ZIMUNET_HOME);
+      const html = await readText(res);
+      if (res.status !== 200 || parseGreetingName(html) !== greeted || !cheerio.load(html)("#futureVisitsSection").length) {
+        throw new ParseError("NOT_THE_LIST", "the page that came back is not the member's appointments list");
+      }
+      return parseVisits(html);
     } catch (err) {
-      throw new AppointmentError(`The request was sent, but the appointments list could not be read afterwards (${err instanceof Error ? err.message : "unknown error"}). Check list_appointments before trying again.`);
+      throw unknownOutcome(err, "list_appointments");
     }
   }
 
