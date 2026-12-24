@@ -95,6 +95,8 @@ cp .env.example .env    # then set the values below
 docker compose up -d --build
 ```
 
+The image has a health check that asks `/healthz` on the sign-in port: healthy means the server answers, signed in or not, and nothing is sent to Clalit.
+
 Set in `.env`:
 - `CLALIT_MCP_TOKEN`: the bearer token, 32 characters or more (`openssl rand -hex 32`). The server will not start without it.
 - `CLALIT_LOGIN_DOMAIN`: the host name your reverse proxy serves the sign-in page on. The page answers to that host name only.
