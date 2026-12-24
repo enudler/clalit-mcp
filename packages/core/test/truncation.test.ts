@@ -93,6 +93,11 @@ const LISTS: Array<{ name: string; size: number; page: (page: number, pages: num
   { name: "referrals", size: 2, page: referralsPage, read: (r, onTruncated) => r.listRecords("referrals", { onTruncated }) },
 ];
 
+/** An empty list is accepted only with the portal's own mark for it; these are all of them on one page. */
+const EMPTY = `<p id="LabsHistory rptPatientPrescriptions">לא נמצאו תוצאות. אין מרשמים להצגה</p>
+<div class="NoPrescriptionFound">לא נמצאו מרשמים.</div>
+<span id="ctl00_ctl00_cphBody_bodyContent_MedicalReferralsList_lblNoResultsMessage">לא נמצאו נתונים להצגה.</span>`;
+
 async function collect(read: Read, readers: ClalitReaders) {
   const cuts: Truncation[] = [];
   const rows = await read(readers, (c) => cuts.push(c));
@@ -118,7 +123,7 @@ describe.each(LISTS)("$name at the page limit", ({ size, page: render, read }) =
   });
 
   test("a short list, one without a pager and an empty one say nothing", async () => {
-    for (const html of [render(1, 1), form(`<p id="LabsHistory rptPatientPrescriptions">לא נמצאו תוצאות. אין מרשמים להצגה</p>`)]) {
+    for (const html of [render(1, 1), form(EMPTY)]) {
       const { readers } = portal(() => html);
       expect((await collect(read, readers)).cuts).toEqual([]);
     }
@@ -202,6 +207,9 @@ describe("truncation helpers", () => {
     expect(truncationFields(undefined)).toEqual({});
     expect(truncationFields({ oldestDateRead: "05.03.2019" })).toMatchObject({ truncated: true, oldestDateRead: "05.03.2019" });
     expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).toContain("toDate (--to) 05.03.2019");
+    expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).toContain("complete back to about 05.03.2019; older entries may be missing");
+    expect(truncationFields({ oldestDateRead: "05.03.2019" }).advice).not.toContain("prescriptionNo");
+    expect(truncationFields({ oldestDateRead: "05.03.2019" }, "prescriptions").advice).toContain("drop repeated prescriptions by prescriptionNo");
     const undated = truncationFields({});
     expect(undated).not.toHaveProperty("oldestDateRead");
     expect(undated.truncated).toBe(true);

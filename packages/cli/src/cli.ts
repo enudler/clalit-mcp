@@ -12,6 +12,7 @@ import {
   exportName,
   ReauthenticationRequired,
   truncationFields,
+  completeBackTo,
   type Truncation,
 } from "@clalit/core";
 import { writeFile } from "node:fs/promises";
@@ -191,7 +192,7 @@ export async function runCli(args: string[]): Promise<number> {
           includeExpired: has(rest, "include-expired"),
           onTruncated: (c) => { cut = c; },
         });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), data }, null, 2));
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut, "prescriptions"), data }, null, 2));
         else {
           for (const row of data) {
             const meds = row.medicines
@@ -201,7 +202,7 @@ export async function runCli(args: string[]): Promise<number> {
               `${row.prescriptionDisplayNo ?? row.prescriptionNo}\t${row.prescriberName ?? ""}\t${meds}`,
             );
           }
-          if (cut) console.error(truncationFields(cut).advice);
+          if (cut) console.error(truncationFields(cut, "prescriptions").advice);
         }
         return 0;
       } catch (err) {
@@ -414,7 +415,7 @@ export async function runCli(args: string[]): Promise<number> {
         });
         const width = Math.max(0, ...Object.keys(report.folders).map((k) => k.length));
         for (const [folder, n] of Object.entries(report.folders).sort()) console.log(`  ${folder.padEnd(width)}  ${String(n).padStart(4)} ${n === 1 ? "file" : "files"}`);
-        for (const t of report.truncated) console.log(`  not complete: ${t.where}: stopped at the page limit${t.oldestDateRead ? `, oldest date read ${t.oldestDateRead}` : ""} (see README.md)`);
+        for (const t of report.truncated) console.log(`  not complete: ${t.where}: stopped at the page limit${t.oldestDateRead ? `, ${completeBackTo(t.oldestDateRead)}` : ""} (see README.md)`);
         for (const p of report.problems) console.log(`  problem: ${p.where}: ${p.what}`);
         console.log(`${report.problems.length ? report.problems.length + " problems; " : ""}export in ${dir}`);
         return report.stopped ? 3 : 0;

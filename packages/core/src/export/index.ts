@@ -23,7 +23,7 @@ import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
 import type { ListedLab, ListedLabOrder } from "../readers.js";
-import type { Truncation } from "../truncation.js";
+import { completeBackTo, PRESCRIPTION_DATE_CAVEAT, type Truncation } from "../truncation.js";
 import { PACKAGE_VERSION } from "../version.js";
 
 /** What the export reads: the readers' list and detail calls, nothing that writes. */
@@ -177,7 +177,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const noteCut = (where: string, cut: Truncation | undefined) => {
     if (!cut) return;
     truncated.push({ where, ...cut });
-    log(`  not complete: stopped at the page limit${cut.oldestDateRead ? `, oldest date read ${cut.oldestDateRead}` : ""}`);
+    log(`  not complete: stopped at the page limit${cut.oldestDateRead ? `, ${completeBackTo(cut.oldestDateRead)}` : ""}`);
   };
   const putJson = async (rel: string, value: unknown) => {
     await sink.putJson(rel, value);
@@ -444,28 +444,32 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
 
 /** The command that reads a cut list's older rows: `--from`/`--to` of `export` reach labs only. */
 function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: string | undefined): string {
-  const range = oldestDateRead ? `--to ${oldestDateRead}` : "--from <dd.MM.yyyy> --to <dd.MM.yyyy>";
+  const range = oldestDateRead ? ` --to ${oldestDateRead}` : "";
   const [section, source] = where.split("/");
   const command =
     section === "labs"
-      ? `export --only labs ${range} --out <another folder>`
+      ? `export --only labs${range} --out ~/clalit-older-results`
       : section === "prescriptions"
-        ? `prescriptions --include-expired ${range} --json`
-        : `records --source ${source} ${range} --json`;
-  const who = member ? ` --member ${/\s/.test(member) ? JSON.stringify(member) : member}` : "";
-  return `clalit-mcp ${command}${who}`;
+        ? `prescriptions --include-expired${range} --json`
+        : `records --source ${source}${range} --json`;
+  // Quoted unless plainly one word: a name may hold a space or an apostrophe.
+  const who = member ? ` --member ${/^[\p{L}\p{N}_-]+$/u.test(member) ? member : JSON.stringify(member)}` : "";
+  return `npx tsx packages/cli/src/main.ts ${command}${who}`;
 }
 
 function incompleteSection(truncated: ExportTruncation[], member: string | undefined): string {
   if (truncated.length === 0) return "";
-  const lines = truncated.map(
-    (t) =>
-      `- \`${t.where}\`: ${t.oldestDateRead ? `oldest date read ${t.oldestDateRead}` : "no date could be read; ask for a narrower range"}. Older rows: \`${olderRowsCommand(t, member)}\``,
-  );
+  const lines = truncated.map((t) => {
+    const command = `\`${olderRowsCommand(t, member)}\``;
+    if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
+    const caveat = t.where.startsWith("prescriptions/") ? ` ${PRESCRIPTION_DATE_CAVEAT}` : "";
+    return `- \`${t.where}\`: ${completeBackTo(t.oldestDateRead)}. Older rows: ${command}${caveat}`;
+  });
   return `
 ## Lists that are not complete
 
 Reading stopped at the page limit while the portal had more pages. Do not present these lists as the whole history.
+Run the commands below in the clalit-mcp folder (the client's own, not this export).
 
 ${lines.join("\n")}
 `;
@@ -496,7 +500,7 @@ ${r.stopped ? "\n**This export was cut short**: the session ended before it fini
 ## What is here
 ${has("labs") ? `
 **\`labs/\`** · ${files(r.folders.labs)} — laboratory results from ${r.fromDate} to ${r.toDate} (the range asked of the
-portal; the portal's own default is far shorter). \`list.json\` is every row of the results list (\`data[]\`: \`date\`,
+portal; the portal's own default is far shorter). \`list.json\` is ${r.truncated.some((t) => t.where === "labs/list.json") ? 'the results list as far as it was read, not every row (see "Lists that are not complete")' : "every row of the results list"} (\`data[]\`: \`date\`,
 \`name\` (the lab section), \`doctor\`, \`testNumber\`, \`summary\`, \`hasDetail\`, \`ref\`).
 \`details/<date>_<id>_<name>.json\` is one result:
 \`data.analytes[]\` with \`name\`, \`result\` (the text as shown, unit included: \`113 %\`, \`0.52 Negative\`, \`FEW\`),

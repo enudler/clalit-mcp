@@ -30,6 +30,7 @@ describe.each<[string, () => Promise<object>]>([
     const cut = await withClient(fake, () => call());
     expect(cut).toMatchObject({ truncated: true, oldestDateRead: "05.03.2019", data: [] });
     expect((cut as { advice?: string }).advice).toContain("05.03.2019");
+    expect((cut as { advice?: string }).advice?.includes("prescriptionNo")).toBe(_name === "list_prescriptions");
     expect(Object.keys(cut).indexOf("truncated")).toBeLessThan(Object.keys(cut).indexOf("data"));
 
     delete state.cut;

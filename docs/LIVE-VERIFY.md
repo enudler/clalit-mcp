@@ -31,6 +31,11 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
 
    `PRESCRIPTIONS_LIST_SHAPE`, `LAB_ORDERS_LIST_SHAPE` or `REFERRALS_LIST_SHAPE` on a member with nothing to list means the portal's page has changed.
 
+10. Long lists cut at the 40-page limit (`truncated: true`). The advice is to ask again with `toDate` = `oldestDateRead`.
+    - Confirmed on the live portal (2026-12-24, counts only): labs come newest first, and `toDate` filters on the date the row shows, so the advice holds for labs.
+    - Not confirmed: the same for prescriptions (too few rows to tell). Their date is the medicine's start date, so the advice says to overlap the next range and drop repeats by `prescriptionNo`.
+    - Not checked: the row order and `toDate` filtering of paged records and referrals, and next-page detection at page 40.
+
 ## Blockers to expect
 
 | Symptom | Meaning |

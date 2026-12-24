@@ -92,7 +92,7 @@ async function clientFromSessionFile(): Promise<ClalitClient> {
 }
 
 export const listLabsSchema = z.object({
-  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000."),
   toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
 });
 
@@ -107,7 +107,7 @@ export const documentSchema = refSchema.extend({
 });
 
 export const listPrescriptionsSchema = z.object({
-  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000."),
   toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
   includeExpired: z
     .boolean()
@@ -202,7 +202,7 @@ export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptio
     onTruncated: (c) => { cut = c; },
   });
   return {
-    ...truncationFields(cut),
+    ...truncationFields(cut, "prescriptions"),
     data: data.map((row) => ({
       prescriptionNo: row.prescriptionNo,
       prescriptionDisplayNo: row.prescriptionDisplayNo,

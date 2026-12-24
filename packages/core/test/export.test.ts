@@ -342,14 +342,18 @@ describe("exportAll with lists cut at the page limit", () => {
     expect(sink.files.has("lab-orders/list.json")).toBe(true);
     const readme = sink.files.get("README.md") as string;
     expect(readme).toContain("## Lists that are not complete");
-    expect(readme).toContain("`clalit-mcp export --only labs --to 05.03.2019 --out <another folder>`");
-    expect(readme).toContain("`clalit-mcp prescriptions --include-expired --from <dd.MM.yyyy> --to <dd.MM.yyyy> --json`");
-    expect(readme).toContain("`clalit-mcp records --source imaging_clinics --to 17.05.2026 --json`");
+    expect(readme).toContain("`npx tsx packages/cli/src/main.ts export --only labs --to 05.03.2019 --out ~/clalit-older-results`");
+    expect(readme).toContain("`npx tsx packages/cli/src/main.ts prescriptions --include-expired --json`");
+    expect(readme).toContain("`npx tsx packages/cli/src/main.ts records --source imaging_clinics --to 17.05.2026 --json`");
+
+    expect(readme).toContain("complete back to about 05.03.2019; older entries may be missing");
+    expect(readme).not.toContain("every row of the results list");
 
     const whole = await exportAll(fakeClient().client, sink, clock);
     expect(whole.truncated).toEqual([]);
     expect(sink.json("labs/list.json")).not.toHaveProperty("truncated");
     expect(sink.files.get("README.md")).not.toContain("Lists that are not complete");
+    expect(sink.files.get("README.md")).toContain("every row of the results list");
   });
 
   test("the commands read for the same family member", async () => {
@@ -358,5 +362,11 @@ describe("exportAll with lists cut at the page limit", () => {
     const lines = (sink.files.get("README.md") as string).split("\n").filter((l) => l.includes("Older rows:"));
     expect(lines).toHaveLength(3);
     for (const line of lines) expect(line).toContain("--member Kid`");
+  });
+
+  test("a member name a shell would split or open a quote on is quoted", async () => {
+    const sink = new MemorySink();
+    await exportAll(cutClient(), sink, { ...clock, member: "Ki'd" });
+    expect(sink.files.get("README.md")).toContain(`--member "Ki'd"\``);
   });
 });

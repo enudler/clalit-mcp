@@ -80,7 +80,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000." },
             toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
           },
         },
@@ -116,7 +116,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000." },
             toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
             includeExpired: {
               type: "boolean",

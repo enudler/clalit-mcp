@@ -33,12 +33,21 @@ export function newestDate(dates: readonly (string | undefined)[]): string | und
   return sortedDates(dates).at(-1);
 }
 
+/** How far back a cut list can be trusted: several cut searches may have left some rows older than the date. */
+export function completeBackTo(date: string): string {
+  return `complete back to about ${date}; older entries may be missing`;
+}
+
+/** A prescription row shows no date of its own, so the advice from its medicines' dates needs a margin. */
+export const PRESCRIPTION_DATE_CAVEAT =
+  "For prescriptions this date is the medicine's start date, which can be older than the date the portal filters on: overlap the next range (a later toDate) and drop repeated prescriptions by prescriptionNo.";
+
 /** `{}` when not cut; otherwise the fields a caller adds to its answer. */
-export function truncationFields(cut: Truncation | undefined): { truncated?: true; oldestDateRead?: string; advice?: string } {
+export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; advice?: string } {
   if (!cut) return {};
   const { oldestDateRead } = cut;
   const next = oldestDateRead
-    ? `Ask for a narrower date range, for example with toDate (--to) ${oldestDateRead}, the oldest date read, to reach older entries.`
+    ? `The list is ${completeBackTo(oldestDateRead)}. Ask for a narrower date range, for example with toDate (--to) ${oldestDateRead}, to reach them.${list === "prescriptions" ? ` ${PRESCRIPTION_DATE_CAVEAT}` : ""}`
     : "Ask for a narrower date range (fromDate/toDate, --from/--to).";
   return {
     truncated: true,
