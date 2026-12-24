@@ -73,7 +73,13 @@ import {
 import { assertPdfBytes, filenameFromContentDisposition } from "./labs/document.js";
 import type { ClalitTransport } from "./transport.js";
 import { assertPageStatus, readBytes, readPage, readText } from "./transport.js";
-import { buildPostBackBody, extractWebFormsState, looksLikeLoginPage } from "./webforms.js";
+import {
+  assertNotFailedPage,
+  buildPostBackBody,
+  extractWebFormsState,
+  looksLikeLoginPage,
+  type WebFormsState,
+} from "./webforms.js";
 
 export interface ListedLab extends LabListItem {
   /** Opaque token for CLI/MCP follow-up calls. */
@@ -108,6 +114,23 @@ function assertOwnLabOrderRef(ref: LabOrderRef): void {
   if (!ref.ord) throw new ParseError("INVALID_REF");
 }
 
+
+/** The form state of a list's page; a fault or sign-in page without a form is reported as what it is. */
+function listFormState(html: string): WebFormsState {
+  try {
+    return extractWebFormsState(html);
+  } catch (err) {
+    assertNotFailedPage(html);
+    throw err;
+  }
+}
+
+/** A hospital dropdown with nothing to search would read as "no records", unless the page failed. */
+function hospitalOptions(page: string, name: string): Array<[string, string]> {
+  const options = selectOptions(page, name);
+  if (options.length === 0) assertNotFailedPage(page);
+  return options;
+}
 
 function omitFamilySliderFields(fields: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -152,7 +175,7 @@ export class ClalitReaders {
     let html = await readPage(response);
 
     const optionDates = labsDateFieldsFromOptions(options);
-    const filterState = extractWebFormsState(html);
+    const filterState = listFormState(html);
     response = await this.transport.request(listUrl, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -181,7 +204,7 @@ export class ClalitReaders {
       const nextPage = nextLabPagerPage(html, currentPage);
       if (nextPage === undefined) break;
 
-      const state = extractWebFormsState(html);
+      const state = listFormState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
       const fields = optionDates;
       response = await this.transport.request(listUrl, {
@@ -261,7 +284,7 @@ export class ClalitReaders {
       [PRESCRIPTIONS_LIST_FIELDS.toDate]: options.toDate || todayPortalDate(),
     };
     if (options.includeExpired) optionFields[PRESCRIPTIONS_LIST_FIELDS.includeExpired] = "on";
-    const filterState = extractWebFormsState(html);
+    const filterState = listFormState(html);
     response = await this.transport.request(listUrl, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -284,7 +307,7 @@ export class ClalitReaders {
       const nextPage = nextPrescriptionPagerPage(html, currentPage);
       if (nextPage === undefined) break;
 
-      const state = extractWebFormsState(html);
+      const state = listFormState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
       const fields = {
         ...optionFields,
@@ -386,7 +409,7 @@ export class ClalitReaders {
     const search = source.search;
     if (!search) return parseDocumentsListHtml(page, source.id);
 
-    const fanOut = search.fanOutSelect ? selectOptions(page, search.fanOutSelect) : [undefined];
+    const fanOut = search.fanOutSelect ? hospitalOptions(page, search.fanOutSelect) : [undefined];
     const from = options.fromDate ?? search.minDate;
     const to = options.toDate ?? todayPortalDate();
 
@@ -396,7 +419,7 @@ export class ClalitReaders {
       const searchOnce = async (rangeFrom: string, rangeTo: string): Promise<DocumentListItem[]> => {
         const fields = { ...search.fields, [search.fromField]: rangeFrom, [search.toField]: rangeTo };
         const html = await readPage(await this.transport.request(listUrl));
-        const state = extractWebFormsState(html);
+        const state = listFormState(html);
         const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
         const response = await this.transport.request(listUrl, {
           method: "POST",
@@ -485,7 +508,7 @@ export class ClalitReaders {
     const search = source.search;
     if (!search) return this.#walkRecordPager(url, source, page, {}, parse, options.onPage);
 
-    const fanOut = search.fanOutSelect ? selectOptions(page, search.fanOutSelect) : [undefined];
+    const fanOut = search.fanOutSelect ? hospitalOptions(page, search.fanOutSelect) : [undefined];
     const from = options.fromDate ?? search.minDate;
     const to = options.toDate ?? todayPortalDate();
     const collected: RecordRow[] = [];
@@ -504,7 +527,7 @@ export class ClalitReaders {
       const searchOnce = async (rangeFrom: string, rangeTo: string): Promise<RecordRow[]> => {
         const fields = { ...fixed, [search.fromField]: rangeFrom, [search.toField]: rangeTo };
         const fresh = await readPage(await this.transport.request(url));
-        const state = extractWebFormsState(fresh);
+        const state = listFormState(fresh);
         const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
         const response = await this.transport.request(url, {
           method: "POST",
@@ -545,7 +568,7 @@ export class ClalitReaders {
     for (let pages = 1; pages < LABS_LIST_MAX_PAGES; pages++) {
       const next = nextRecordPagerPage(html, source, current);
       if (next === undefined) break;
-      const state = extractWebFormsState(html);
+      const state = listFormState(html);
       const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
       const response = await this.transport.request(url, {
         method: "POST",
@@ -570,7 +593,7 @@ export class ClalitReaders {
     const to = options.toDate ?? todayPortalDate();
     const from = options.fromDate ?? yearBeforePortalDate(to);
     const fields = { ...search.fields, [search.fromField]: from, [search.toField]: to };
-    let state = extractWebFormsState(page);
+    let state = listFormState(page);
     let response = await this.transport.request(url, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -580,7 +603,7 @@ export class ClalitReaders {
     const rows = parseReferralsHtml(html);
     const seen = new Set(rows.map((r) => r.ref?.actionUrl ?? JSON.stringify(r.fields)));
     for (let pages = 1; pages < LABS_LIST_MAX_PAGES && referralsHaveNextPage(html); pages++) {
-      state = extractWebFormsState(html);
+      state = listFormState(html);
       response = await this.transport.request(url, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -629,7 +652,7 @@ export class ClalitReaders {
         [search.fromField]: search.minDate,
         [search.toField]: todayPortalDate(),
       };
-      const state = extractWebFormsState(page);
+      const state = listFormState(page);
       let html = await readPage(
         await this.transport.request(listUrl, {
           method: "POST",
@@ -645,7 +668,7 @@ export class ClalitReaders {
       for (let pages = 1; !found && pages < LABS_LIST_MAX_PAGES; pages++) {
         const next = nextRecordPagerPage(html, source, current);
         if (next === undefined) break;
-        const st = extractWebFormsState(html);
+        const st = listFormState(html);
         html = await readPage(
           await this.transport.request(listUrl, {
             method: "POST",

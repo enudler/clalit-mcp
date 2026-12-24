@@ -5,8 +5,8 @@
  * so the CLI, MCP tools and export treat every source alike.
  */
 import * as cheerio from "cheerio";
-import { ReauthenticationRequired } from "../errors.js";
-import { looksLikeLoginPage } from "../webforms.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
+import { assertNotFailedPage } from "../webforms.js";
 import type { RecordRow } from "./types.js";
 
 const DATE_RE = /\b(\d{2})[./](\d{2})[./](\d{4})\b/;
@@ -49,7 +49,7 @@ export function parseAppointmentsHtml(html: string): RecordRow[] {
     };
     rows.push({ source: "appointments", ...(DATE_RE.test(date!) ? { date: date! } : {}), fields, cells: Object.values(fields) });
   }
-  if (rows.length === 0 && looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+  if (rows.length === 0) assertNotFailedPage(html);
   return rows;
 }
 
@@ -82,7 +82,7 @@ export function parseRecommendationsHtml(html: string): RecordRow[] {
     };
     rows.push({ source: "recommendations", ...(updated ? { date: updated } : {}), fields, cells: [title, updated ?? "", text] });
   });
-  if (rows.length === 0 && looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+  if (rows.length === 0) assertNotFailedPage(html);
   return rows;
 }
 
@@ -102,16 +102,25 @@ export function apiDate(value: unknown): string | undefined {
  * string that itself holds JSON (`JSON.parse(responseJson)`), so both layers
  * are unwrapped. An array gives one row per element; an object one row;
  * status-only answers ("no data") give none. Every scalar is kept as text under
- * its own key; dates are also surfaced as the row's `date`.
+ * its own key; dates are also surfaced as the row's `date`. An answer that is
+ * not JSON is an error, never an empty list.
  */
 export function parseApiJson(text: string, sourceId: string): RecordRow[] {
   let value: unknown = text.trim();
+  let notJson = false;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
+    const raw: string = value;
     try {
-      value = JSON.parse(value);
+      value = JSON.parse(raw);
     } catch {
+      // An empty string inside the JSON is "nothing"; an empty body or any other text is not an answer.
+      notJson = i === 0 || raw.trim() !== "";
       break;
     }
+  }
+  if (notJson) {
+    assertNotFailedPage(text);
+    throw new ParseError("API_ANSWER_SHAPE", `The portal did not answer with data. ${NOTHING_READ}`);
   }
   // Envelopes: { Results: "[…]", Status: "Success" } / { data: [...] } — the list may itself be a JSON string.
   if (value && typeof value === "object" && !Array.isArray(value)) {

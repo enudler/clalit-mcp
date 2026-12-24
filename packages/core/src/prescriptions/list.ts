@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
-import { ParseError, ReauthenticationRequired } from "../errors.js";
-import { looksLikeLoginPage, looksLikePrescriptionsListChrome } from "../webforms.js";
+import { ParseError } from "../errors.js";
+import { assertNotFailedPage, looksLikePrescriptionsListChrome } from "../webforms.js";
 import type { PrescriptionListItem, PrescriptionMedicine } from "./types.js";
 
 
@@ -144,9 +144,7 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
         }).toArray();
 
   if (nodes.length === 0) {
-    if (looksLikeLoginPage(html)) {
-      throw new ReauthenticationRequired();
-    }
+    assertNotFailedPage(html);
     if (looksLikePrescriptionsListChrome(html)) return [];
     throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", "Prescriptions list repeaters not found.");
   }
@@ -216,7 +214,7 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
 
   const items = [...byRx.values()].filter((i) => i.medicines.length > 0);
   if (items.length === 0) {
-    if (looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+    assertNotFailedPage(html);
     if (looksLikePrescriptionsListChrome(html)) return [];
     throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", "Prescriptions list repeaters not found.");
   }

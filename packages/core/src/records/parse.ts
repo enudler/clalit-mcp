@@ -1,9 +1,9 @@
 import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
-import { ParseError, ReauthenticationRequired } from "../errors.js";
+import { ParseError } from "../errors.js";
 import { openRef, signRef } from "../ref-signing.js";
-import { assertNotFailedPage, looksLikeLoginPage } from "../webforms.js";
+import { assertNotFailedPage } from "../webforms.js";
 export { selectOptions } from "../documents/list.js";
 import { recordSource, type RecordSource } from "./sources.js";
 import type { RecordRef, RecordRow } from "./types.js";
@@ -148,6 +148,7 @@ export function parseRecordGridHtml(html: string, sourceId: string): RecordRow[]
       ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
     });
   });
+  if (rows.length === 0) assertNotFailedPage(html);
   return rows;
 }
 
@@ -220,7 +221,7 @@ export function parseReferralsHtml(html: string): RecordRow[] {
       ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
     });
   });
-  if (rows.length === 0 && looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+  if (rows.length === 0) assertNotFailedPage(html);
   return rows;
 }
 

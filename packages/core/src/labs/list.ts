@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
-import { ParseError, ReauthenticationRequired } from "../errors.js";
-import { looksLikeLabsListChrome, looksLikeLoginPage } from "../webforms.js";
+import { ParseError } from "../errors.js";
+import { assertNotFailedPage, looksLikeLabsListChrome } from "../webforms.js";
 import type { LabDetailRef, LabListItem } from "./types.js";
 
 const DETAIL_PATH_HINT = /LabTestDetails\.aspx/i;
@@ -56,9 +56,7 @@ export function parseLabsListHtml(html: string): LabListItem[] {
   if (grid.length === 0) {
     // Login redirect "Object moved" bodies mention LabsTestList only inside ReturnUrl —
     // never treat that as an empty labs list.
-    if (looksLikeLoginPage(html)) {
-      throw new ReauthenticationRequired();
-    }
+    assertNotFailedPage(html);
     // Empty history is valid only when real list chrome is present.
     if (looksLikeLabsListChrome(html)) return [];
     // Say which page came back instead: the title and the portal's own page heading, never a value.
@@ -120,7 +118,9 @@ export function parseLabsListHtml(html: string): LabListItem[] {
   });
 
   // Drop placeholder rows without detail and without meaningful text
-  return items.filter((item) => item.hasDetail || (item.date && item.name && item.name !== "—"));
+  const rows = items.filter((item) => item.hasDetail || (item.date && item.name && item.name !== "—"));
+  if (rows.length === 0) assertNotFailedPage(html);
+  return rows;
 }
 
 /** Encode a detail ref into a stable CLI/MCP handle (not a portal secret format guarantee). */
