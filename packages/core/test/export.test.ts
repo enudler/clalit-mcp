@@ -303,3 +303,60 @@ describe("exportAll", () => {
     expect(shortHash("a", "b")).toBe(shortHash("a", "b"));
   });
 });
+
+describe("exportAll with lists cut at the page limit", () => {
+  /** The fixture client, saying labs, prescriptions and the imaging list were cut. */
+  function cutClient(): ExportClient {
+    const { client } = fakeClient();
+    return {
+      ...client,
+      listLabs: (options) => {
+        options?.onTruncated?.({ oldestDateRead: "05.03.2019" });
+        return client.listLabs(options);
+      },
+      listPrescriptions: (options) => {
+        options?.onTruncated?.({});
+        return client.listPrescriptions(options);
+      },
+      listRecords: (id, options) => {
+        if (id === "imaging_clinics") options?.onTruncated?.({ oldestDateRead: "17.05.2026" });
+        return client.listRecords(id, options);
+      },
+    };
+  }
+
+  test("finishes, marks the lists and names them in the README with a command; a complete rerun removes both", async () => {
+    const sink = new MemorySink();
+    const report = await exportAll(cutClient(), sink, clock);
+    expect(report.stopped).toBe(false);
+    expect(report.problems).toEqual([]);
+    expect(report.truncated).toEqual([
+      { where: "labs/list.json", oldestDateRead: "05.03.2019" },
+      { where: "prescriptions/list.json" },
+      { where: "records/imaging_clinics/list.json", oldestDateRead: "17.05.2026" },
+    ]);
+    expect(sink.json("labs/list.json")).toMatchObject({ truncated: true, oldestDateRead: "05.03.2019" });
+    expect(sink.json("prescriptions/list.json").truncated).toBe(true);
+    expect(sink.json("records/imaging_clinics/list.json").truncated).toBe(true);
+    expect(sink.json("records/diagnoses/list.json")).not.toHaveProperty("truncated");
+    expect(sink.files.has("lab-orders/list.json")).toBe(true);
+    const readme = sink.files.get("README.md") as string;
+    expect(readme).toContain("## Lists that are not complete");
+    expect(readme).toContain("`clalit-mcp export --only labs --to 05.03.2019 --out <another folder>`");
+    expect(readme).toContain("`clalit-mcp prescriptions --include-expired --from <dd.MM.yyyy> --to <dd.MM.yyyy> --json`");
+    expect(readme).toContain("`clalit-mcp records --source imaging_clinics --to 17.05.2026 --json`");
+
+    const whole = await exportAll(fakeClient().client, sink, clock);
+    expect(whole.truncated).toEqual([]);
+    expect(sink.json("labs/list.json")).not.toHaveProperty("truncated");
+    expect(sink.files.get("README.md")).not.toContain("Lists that are not complete");
+  });
+
+  test("the commands read for the same family member", async () => {
+    const sink = new MemorySink();
+    await exportAll(cutClient(), sink, { ...clock, member: "Kid" });
+    const lines = (sink.files.get("README.md") as string).split("\n").filter((l) => l.includes("Older rows:"));
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(line).toContain("--member Kid`");
+  });
+});
