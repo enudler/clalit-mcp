@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24
+
+- **Docker health check**: the image asks `/healthz` on the sign-in port (`CLALIT_LOGIN_PORT`). Healthy means the server process answers, signed in or not; nothing is sent to Clalit.
+- **`/healthz`** (MCP): now returns only `{"ok":true}` (the `clalit` sign-in state is gone), to any host name, also while a sign-in is running.
+- **MCP over HTTP**: the sign-in page starts with the server, not on the first sign-in request.
+
 ## 2026-12-20
 
 - **Sign-in page** (MCP): **Permanent** comes first. Setting it up takes the app username, password and ID and one SMS code; the new trusted device then signs in to the website by itself, with no CAPTCHA and no second SMS. A trusted computer that was signed out gets **Reconnect** (no CAPTCHA or SMS) and **Forget this computer**. If the device can't sign in, the website sign-in follows as before.

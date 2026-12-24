@@ -42,7 +42,7 @@ Booking a specialist has not been verified against the live portal yet. Read the
 
 ## Sign-in page
 
-The server starts a small page on `CLALIT_LOGIN_HOST:CLALIT_LOGIN_PORT` (default `127.0.0.1:8765`) the first time someone needs to sign in. The page:
+The server starts a small page on `CLALIT_LOGIN_HOST:CLALIT_LOGIN_PORT` (default `127.0.0.1:8765`) the first time someone needs to sign in; over HTTP (`--http`), or with `CLALIT_LOGIN_URL` set, it starts with the server. `GET /healthz` there answers `{"ok":true}` while the server runs, signed in or not. The page:
 
 - first asks how you want to sign in. Signed in, it shows the choice again so you can change it. **Permanent** registers this computer as a trusted device with Clalit's app sign-in: app username, password and ID, then the app's SMS code. The device then opens the website session itself, with no CAPTCHA or SMS, right away and whenever Clalit ends it ([AUTH.md](AUTH.md#permanent-sign-in-azure-ad-b2c)); if that fails, the website sign-in follows with the ID filled in. The password is not saved; the device credential is `b2c.json` (0600). **Temporary** runs the same ID, CAPTCHA and SMS code steps as `login` in the CLI ([AUTH.md](AUTH.md)) and ends at a time you pick (1 hour to 1 week, or as long as Clalit allows); `CLALIT_SESSION_LENGTH` (`1h`, `6h`, `12h`, `1d`, `2d`, `1w`, `max`) sets the length applied until you pick, and the length of a session made with the CLI; it is `1d` unless set;
 - has "Sign out", which keeps a trusted device: the page then offers **Reconnect** (no CAPTCHA or SMS) and **Forget this computer**, and the next tool call reconnects on its own. Forgetting, or choosing Temporary, deletes `b2c.json` from this computer (the registration stays on the Clalit account).

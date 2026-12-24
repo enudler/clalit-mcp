@@ -95,6 +95,8 @@ cp .env.example .env    # then set the values below
 docker compose up -d --build
 ```
 
+The image has a health check that asks `/healthz` on the sign-in port: healthy means the server answers, signed in or not, and nothing is sent to Clalit.
+
 Set in `.env`:
 - `CLALIT_MCP_TOKEN`: the bearer token, 32 characters or more (`openssl rand -hex 32`). The server will not start without it.
 - `CLALIT_LOGIN_DOMAIN`: the host name your reverse proxy serves the sign-in page on. The page answers to that host name only.
@@ -156,7 +158,7 @@ Sign out with `clalit_logout`, the "Sign out" button on the sign-in page, or `np
 | `CLALIT_CONFIG_DIR` | `$XDG_CONFIG_HOME/clalit-mcp`, else `~/.config/clalit-mcp` | Where the session, the ref-signing key, the session end time and login diagnostics are kept (mode `0700`). `/data` in the container. |
 | `CLALIT_LOGIN_HOST` | `127.0.0.1` | Address the sign-in page listens on. |
 | `CLALIT_LOGIN_PORT` | `8765` | Its port. Locally, a free port is used if this one is taken. |
-| `CLALIT_LOGIN_URL` | `http://localhost:<port>/` | The sign-in link handed out, when the page sits behind a reverse proxy. When set, the page starts with the server and answers only to that URL's host. |
+| `CLALIT_LOGIN_URL` | `http://localhost:<port>/` | The sign-in link handed out, when the page sits behind a reverse proxy. When set, the page starts with the server (with `--http` it always does) and answers only to that URL's host, except `/healthz`. |
 | `CLALIT_MCP_TOKEN` | none | `mcp --http` only: the bearer token, 32+ characters. Required. |
 | `CLALIT_MCP_HOST` | `127.0.0.1` | `mcp --http` only: listen address (`0.0.0.0` in the compose file). |
 | `CLALIT_MCP_PORT` | `3000` | `mcp --http` only: port. |
