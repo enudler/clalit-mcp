@@ -199,11 +199,17 @@ export class SessionManager {
   }
 
   async #handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    // For health checks: says only that the process answers. Ahead of the host check and the sign-in
+    // proxy so it answers in every state; the body is constant, so any host may read it.
+    if (path === "/healthz") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
     if (!hostAllowed(req.headers.host, this.#fixedUrl)) {
       page(res, 421, messagePage("Wrong address", "Open the sign-in link exactly as it was given."));
       return;
     }
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
     if (req.method === "POST" && FRONT_POSTS.has(path)) {
       const form = new URLSearchParams(await readBody(req));
       if (form.get("csrf") !== this.#csrf) {
@@ -220,10 +226,6 @@ export class SessionManager {
       } catch (err) {
         if (!res.headersSent) page(res, 502, messagePage("Sign-in page unavailable", err instanceof Error ? err.message : String(err)));
       }
-      return;
-    }
-    if (path === "/healthz") {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, clalit: this.keeper.status().state }));
       return;
     }
     if (req.method !== "GET" || (path !== "/" && path !== "/permanent")) {
