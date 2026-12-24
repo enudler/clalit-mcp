@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
 import { NOTHING_READ, ParseError } from "../errors.js";
-import { assertNotFailedPage, looksLikeLabOrdersListChrome } from "../webforms.js";
+import { assertNotFailedPage, looksLikeLabOrdersListChrome, visiblePage } from "../webforms.js";
 import type { LabOrderListItem, LabOrderRef } from "./types.js";
 
 const DETAIL_PATH_HINT = /LabOrderDetails\.aspx/i;
@@ -41,7 +41,7 @@ export function parseLabOrdersListHtml(html: string): LabOrderListItem[] {
   if (grid.length === 0) {
     assertNotFailedPage(html);
     // Empty history only when the portal's own page says so: its chrome alone is also on a failed page.
-    if (looksLikeLabOrdersListChrome(html) && $(".NoLabOrdersFound").length > 0) return [];
+    if (looksLikeLabOrdersListChrome(html) && visiblePage(html)(".NoLabOrdersFound").length > 0) return [];
     throw new ParseError("LAB_ORDERS_LIST_SHAPE", `Lab orders list grid not found. ${NOTHING_READ}`);
   }
 
