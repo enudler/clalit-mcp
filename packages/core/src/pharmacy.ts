@@ -7,7 +7,7 @@
  * Nothing here hands an id out: a pharmacy is named by its name and city, a
  * visit by its date and time, and both are resolved again inside the call.
  */
-import { AppointmentError, type ChangeResult, type ClalitAppointments } from "./appointments.js";
+import { AppointmentError, unknownOutcome, type ChangeResult, type ClalitAppointments } from "./appointments.js";
 import { MYVISIT_API_ORIGIN, MYVISIT_ORIGIN } from "./constants.js";
 import { ClalitError, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import type { FamilyScope } from "./family.js";
@@ -108,7 +108,7 @@ async function sent<T>(call: Promise<T>, afterWrite = false): Promise<T> {
     return await call;
   } catch (err) {
     if (!afterWrite && err instanceof AppointmentError) throw err;
-    throw new AppointmentError(`The request was sent, but its outcome is not known (${err instanceof Error ? err.message : "unknown error"}). It may have gone through: check list_pharmacy_visits before trying again.`);
+    throw unknownOutcome(err, "list_pharmacy_visits");
   }
 }
 
@@ -163,8 +163,11 @@ export class ClalitPharmacy {
       if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The slot changed since the preview. It would now be: ${summary}. Preview again.`);
 
+      const { organizationId } = await this.#settings();
       const booked = await sent(api<{ VisitId?: number } | null>("/AppointmentSet", { ServiceId: found.serviceId, appointmentDate: found.calendarDate, appointmentTime: slot.minutes, position: POSITION }));
-      const isBooked = (row: VisitRow): boolean => (booked?.VisitId ? row.VisitId === booked.VisitId : toVisit(row).date === date && toVisit(row).time === slot.time);
+      // By date and time, only a visit of Clalit's pharmacies can be the one just booked.
+      const isBooked = (row: VisitRow): boolean =>
+        booked?.VisitId ? row.VisitId === booked.VisitId : String(row.OrganizationId) === organizationId && toVisit(row).date === date && toVisit(row).time === slot.time;
       if (!(await this.#visitsAfterWrite(api)).some(isBooked)) {
         throw new AppointmentError(
           `The pharmacy booking application accepted the request, but no visit on ${date} at ${slot.time} is in the visits list. Do not book again before checking list_pharmacy_visits or the Clalit site.`,
@@ -197,8 +200,20 @@ export class ClalitPharmacy {
     });
   }
 
+  /**
+   * The visits list after a write. A visit missing from it proves nothing unless every row
+   * can be told apart by its id, so no list and a row without one leave the outcome unknown.
+   * Unfiltered: a row that lost its organization is still the visit.
+   */
   #visitsAfterWrite(api: Api): Promise<VisitRow[]> {
-    return sent(this.#visits(api), true);
+    const read = async (): Promise<VisitRow[]> => {
+      const rows = await api<unknown>("/VisitGetFuture");
+      if (!Array.isArray(rows) || !rows.every((row) => typeof (row as VisitRow | null)?.VisitId === "number")) {
+        throw new ParseError("NOT_THE_LIST", "the answer that came back is not the visits list");
+      }
+      return rows as VisitRow[];
+    };
+    return sent(read(), true);
   }
 
   /** The account's upcoming visits at Clalit's pharmacies: the service can hold visits of other organizations too. */
@@ -295,7 +310,7 @@ export class ClalitPharmacy {
     }
     const raw = await readText(res);
     // Not a refusal: after a booking request, an error like this leaves the outcome unknown.
-    if (!res.ok) {
+    if (res.status !== 200) {
       this.#app = undefined;
       throw new UpstreamError("UPSTREAM_ERROR", res.status);
     }
