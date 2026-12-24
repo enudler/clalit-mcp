@@ -31,7 +31,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "List laboratory history rows.",
     description: "Reads LabsTestList.aspx.",
     options: ["from", "to", "json"],
-    notes: "Date format is dd.MM.yyyy. listLabs walks every pager page.",
+    notes: "Date format is dd.MM.yyyy. listLabs walks the pager. Up to 40 pages per search; a cut answer says `truncated: true`.",
   },
   lab: {
     usage: "lab --ref TOKEN [--json]",
@@ -50,7 +50,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "List prescriptions (מרשמים).",
     description: "Reads PatientPrescriptionsex.aspx.",
     options: ["from", "to", "include-expired", "json"],
-    notes: "No PDF/print. listPrescriptions walks every gridPager page.",
+    notes: "No PDF/print. listPrescriptions walks the gridPager. Up to 40 pages per search; a cut answer says `truncated: true`.",
   },
   "prescription-status": {
     usage:
@@ -94,7 +94,7 @@ export const COMMANDS: Record<string, Command> = {
     description:
       "Sources: diagnoses (האבחנות שלי), sensitivities (הרגישויות שלי), appointments (תורים עתידיים, from the home page), recommendations (המלצות רפואיות, the portal's own), vaccinations (החיסונים שעשיתי) and blood_type (סוג הדם) from the endpoints the portal's React pages read, chronic_medications (תרופות קבועות), medicines_purchased (תרופות שנקנו, since 08.2008), medication_approvals (אישורי תרופות), imaging_clinics / imaging_hospitals / imaging_external (פענוחי דימות, with the report PDF), hospital_visits (ביקורים בבתי החולים של כללית), hospital_labs (בדיקות מעבדה מבתי חולים), referrals (הפניות, last year only, with the PDF). Rows are kept as the portal shows them: the grid's Hebrew headers are the keys. Pages with a date-range search are asked for their whole range unless --from/--to say otherwise; per-hospital pages are searched once per hospital; a pager is walked, and a full page without one is split by date.",
     options: ["source", "from", "to", "json"],
-    notes: "Rows with a PDF carry an opaque ref token for `record-document`. Never invent action URLs.",
+    notes: "Rows with a PDF carry an opaque ref token for `record-document`. Never invent action URLs. Up to 40 pages per search; a cut answer says `truncated: true`.",
   },
   "record-document": {
     usage: "record-document --ref TOKEN --out FILE",
