@@ -1,9 +1,9 @@
 import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
-import { ParseError } from "../errors.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
 import { openRef, signRef } from "../ref-signing.js";
-import { assertNotFailedPage } from "../webforms.js";
+import { assertNotFailedPage, visiblePage } from "../webforms.js";
 export { selectOptions } from "../documents/list.js";
 import { recordSource, type RecordSource } from "./sources.js";
 import type { RecordRef, RecordRow } from "./types.js";
@@ -169,7 +169,8 @@ export const REFERRALS_NEXT_TARGET = "ctl00$ctl00$cphBody$bodyContent$MedicalRef
 /**
  * Each referral is a `.dataHead` block (what it is for, its date, who referred,
  * valid until) followed by a table of the services it covers. The block's
- * "show" action carries the PDF's action URL.
+ * "show" action carries the PDF's action URL. A page without referrals is an
+ * empty list only when it visibly says so.
  */
 export function parseReferralsHtml(html: string): RecordRow[] {
   const $ = cheerio.load(html);
@@ -221,7 +222,12 @@ export function parseReferralsHtml(html: string): RecordRow[] {
       ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
     });
   });
-  if (rows.length === 0) assertNotFailedPage(html);
+  if (rows.length === 0) {
+    assertNotFailedPage(html);
+    if (visiblePage(html)("[id$='MedicalReferralsList_lblNoResultsMessage']").length === 0) {
+      throw new ParseError("REFERRALS_LIST_SHAPE", `Referrals list not found. ${NOTHING_READ}`);
+    }
+  }
   return rows;
 }
 

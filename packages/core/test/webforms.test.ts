@@ -71,10 +71,18 @@ describe("webforms", () => {
       `<div style="visibility:hidden">${fault}</div>`,
       `<div class="NoDisplay">${fault}</div>`,
       `<div hidden>${fault}</div>`,
+      `<div class="DisplayNone">${fault}</div>`,
+      `<span class="TecnicalError DisplayNone">תקלה זמנית</span>`,
       `<script>var m = "<p>תקלה זמנית</p>";</script>`,
       `<template>${fault}</template>`,
     ]) {
       expect(() => assertNotFailedPage(`<div>${hidden}</div>`)).not.toThrow();
+    }
+  });
+
+  test("a class that only contains DisplayNone in its name hides nothing", () => {
+    for (const name of ["DisplayNoneX", "NotDisplayNone"]) {
+      expect(() => assertNotFailedPage(`<div><span class="${name}">תקלה זמנית</span></div>`)).toThrow(/temporary fault/);
     }
   });
 });

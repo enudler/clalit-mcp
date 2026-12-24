@@ -177,7 +177,7 @@ export function looksLikeLabOrdersListChrome(html: string): boolean {
 /** The page as a person sees it: what is hidden, and what is never shown as text, is taken out. */
 export function visiblePage(html: string): cheerio.CheerioAPI {
   const $ = cheerio.load(html);
-  $("script, style, template, noscript, [hidden], .NoDisplay").remove();
+  $("script, style, template, noscript, [hidden], .NoDisplay, .DisplayNone").remove();
   $("[style]")
     .filter((_, el) => /display\s*:\s*none|visibility\s*:\s*hidden/i.test($(el).attr("style") ?? ""))
     .remove();
