@@ -223,7 +223,7 @@ describe("exportAll", () => {
     expect(report.problems[0]).toMatchObject({ what: "The Clalit request could not be completed (network error).", at: "2026-10-14T10:00:00.000Z" });
     expect(report.problems[0]!.where).toMatch(/^labs\/files\/.*\.pdf$/);
     expect([...sink.files.keys()].filter((n) => n.startsWith("labs/details/"))).toHaveLength(labs.filter((l) => l.hasDetail).length);
-    expect(sink.files.get("README.md")).toContain("## What this export failed to collect\n\n- `labs/files/");
+    expect(sink.files.get("README.md")).toMatch(/## What this export failed to collect\n\nA list named here was not read.*\n\n- `labs\/files\//);
   });
 
   test("an ended session stops the export, keeps what was collected, and says so in the root files", async () => {
@@ -249,6 +249,46 @@ describe("exportAll", () => {
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toMatchObject({ where: "records/diagnoses/list.json" });
     expect(report.problems[0]!.what).toContain("previous run had 3");
+  });
+
+  test("a list that could not be read, labs included, is named and the rest are written", async () => {
+    const { client, calls } = fakeClient();
+    const sink = new MemorySink();
+    await exportAll(client, sink, clock);
+    const earlier = ["labs/list.json", "records/diagnoses/list.json", "documents/form17/list.json"].map((rel) => [rel, sink.files.get(rel)] as const);
+    const down = () => Promise.reject(new UpstreamError("UPSTREAM_ERROR", 500, "Clalit answered with HTTP 500."));
+    const failing: ExportClient = {
+      ...client,
+      listLabs: down,
+      listRecords: (id, options) => (id === "diagnoses" ? down() : client.listRecords(id, options)),
+      listDocuments: (id) => (id === "form17" ? down() : client.listDocuments(id)),
+    };
+
+    // A rerun into the same folder keeps what the earlier run read.
+    const report = await exportAll(failing, sink, clock);
+    expect(report.problems.map((p) => p.where).sort()).toEqual(earlier.map(([rel]) => rel).sort());
+    expect(report.stopped).toBe(false);
+    for (const [rel, content] of earlier) expect(sink.files.get(rel)).toBe(content);
+
+    calls.length = 0;
+    const fresh = new MemorySink();
+    await exportAll(failing, fresh, clock);
+    expect(fresh.json("export-errors.json").map((p: { where: string }) => p.where)).toContain("labs/list.json");
+    expect(fresh.files.has("labs/list.json")).toBe(false);
+    for (const rel of ["prescriptions/list.json", "lab-orders/list.json", "documents/visit_summaries/list.json", "records/sensitivities/list.json"]) {
+      expect(fresh.files.has(rel)).toBe(true);
+    }
+    const readme = fresh.files.get("README.md") as string;
+    expect(readme).toContain("- `labs/list.json`: Clalit answered with HTTP 500.");
+    expect(readme).toContain("does not mean there is nothing on record");
+    expect(readme).toContain("`labs/` (collecting it failed");
+  });
+
+  test("an ended session at the labs list still stops the export", async () => {
+    const { client, calls } = fakeClient();
+    const report = await exportAll({ ...client, listLabs: () => Promise.reject(new ReauthenticationRequired()) }, new MemorySink(), clock);
+    expect(report.stopped).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   test("names", () => {
