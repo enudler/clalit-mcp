@@ -90,6 +90,7 @@ const SOURCES: Source[] = [
     name: id,
     list: (r: ClalitReaders) => r.listRecords(id),
     ...(recordSource(id)!.search?.fanOutSelect ? { select: recordSource(id)!.search!.fanOutSelect! } : {}),
+    ...(id === "referrals" ? { empty: fixture("referrals-list-empty.html") } : {}),
   })),
 ];
 

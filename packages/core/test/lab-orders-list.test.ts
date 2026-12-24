@@ -46,6 +46,13 @@ describe("parseLabOrdersListHtml", () => {
     }
   });
 
+  test("the portal's empty mark hidden with class DisplayNone does not count", () => {
+    const fixture = readFileSync(join(fixtures, "lab-orders-list-empty.html"), "utf8");
+    const html = fixture.replace('class="NoLabOrdersFound', 'class="DisplayNone NoLabOrdersFound');
+    expect(html).not.toBe(fixture);
+    expect(() => parseLabOrdersListHtml(html)).toThrow(expect.objectContaining({ code: "LAB_ORDERS_LIST_SHAPE" }));
+  });
+
   test("Object moved + ReturnUrl LabOrderList is reauth, not empty list", () => {
     const html = `<html><head><title>Object moved</title></head><body>
 <h2>Object moved to <a href="/OnlineWeb/General/Login.aspx?ReturnUrl=%2fOnlineWeb%2fServices%2fLabOrders%2fLabOrderList.aspx">here</a>.</h2>

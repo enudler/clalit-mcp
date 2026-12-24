@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
   decodeRecordRef,
@@ -106,6 +107,31 @@ describe("record grids", () => {
 });
 
 describe("referrals", () => {
+  const EMPTY = readFileSync(new URL("./fixtures/referrals-list-empty.html", import.meta.url), "utf8");
+  const changed = (from: string, to: string) => {
+    const html = EMPTY.replace(from, to);
+    expect(html).not.toBe(EMPTY);
+    return html;
+  };
+  const shape = expect.objectContaining({ code: "REFERRALS_LIST_SHAPE" });
+
+  test("a page that visibly says there are none is an empty list, although it carries the hidden fault", () => {
+    expect(parseReferralsHtml(EMPTY)).toEqual([]);
+  });
+
+  test("the same fault text without DisplayNone is a fault", () => {
+    const html = changed('class="TecnicalError DisplayNone"', 'class="TecnicalError"');
+    expect(() => parseReferralsHtml(html)).toThrow(expect.objectContaining({ code: "PORTAL_TEMPORARY_FAULT" }));
+  });
+
+  test("without a visible empty mark, a page with no referrals is a shape error", () => {
+    const onlyHidden = EMPTY.replace(/<div class="NoResultsWrapper[^]*?<\/div>/, "");
+    expect(onlyHidden).not.toBe(EMPTY);
+    expect(() => parseReferralsHtml(onlyHidden)).toThrow(shape);
+    expect(() => parseReferralsHtml(changed('class="NoResultsWrapper', 'class="DisplayNone NoResultsWrapper'))).toThrow(shape);
+    expect(() => parseReferralsHtml(`<form><input type="hidden" name="__VIEWSTATE" value="vs"/></form>`)).toThrow(shape);
+  });
+
   test("each referral keeps its header, its services and its PDF ref", () => {
     const rows = parseReferralsHtml(REFERRALS);
     expect(rows).toHaveLength(1);
