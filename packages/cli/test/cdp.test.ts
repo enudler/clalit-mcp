@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,7 +52,7 @@ describe.skipIf(!canRun)("DevTools client (headless browser)", () => {
       if (alive(group)) process.kill(group, "SIGTERM");
       await until(() => !alive(group), 5000);
     }
-    for (const dir of profiles.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    for (const dir of profiles.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   });
   const profile = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "clalit-cdp-"));
