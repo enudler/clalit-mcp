@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
-import { ParseError, ReauthenticationRequired } from "../errors.js";
-import { looksLikeLabOrdersListChrome, looksLikeLoginPage } from "../webforms.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
+import { assertNotFailedPage, looksLikeLabOrdersListChrome, visiblePage } from "../webforms.js";
 import type { LabOrderListItem, LabOrderRef } from "./types.js";
 
 const DETAIL_PATH_HINT = /LabOrderDetails\.aspx/i;
@@ -39,12 +39,10 @@ export function parseLabOrdersListHtml(html: string): LabOrderListItem[] {
           .first();
 
   if (grid.length === 0) {
-    if (looksLikeLoginPage(html)) {
-      throw new ReauthenticationRequired();
-    }
-    // Empty history is valid when real list chrome is present (incl. NoLabOrdersFound).
-    if (looksLikeLabOrdersListChrome(html)) return [];
-    throw new ParseError("LAB_ORDERS_LIST_SHAPE", "Lab orders list grid not found.");
+    assertNotFailedPage(html);
+    // Empty history only when the portal's own page says so: its chrome alone is also on a failed page.
+    if (looksLikeLabOrdersListChrome(html) && visiblePage(html)(".NoLabOrdersFound").length > 0) return [];
+    throw new ParseError("LAB_ORDERS_LIST_SHAPE", `Lab orders list grid not found. ${NOTHING_READ}`);
   }
 
   grid.find("tr").each((_, tr) => {
@@ -95,6 +93,7 @@ export function parseLabOrdersListHtml(html: string): LabOrderListItem[] {
 
   const filtered = items.filter((item) => item.hasDetail || item.issuanceDate || item.section);
   // Grid present but only header → empty list (chrome already validated by grid find)
+  if (filtered.length === 0) assertNotFailedPage(html);
   return filtered;
 }
 

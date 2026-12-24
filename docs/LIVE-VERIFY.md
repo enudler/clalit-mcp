@@ -24,6 +24,9 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
    ```
 7. If HTML shape differs from fixtures, save a **sanitized** HTML sample (strip names/IDs/values) and open a PR to adjust parsers.
 8. Delete `/tmp/clalit-lab.pdf` when done. Never commit it.
+9. Check the two empty marks the client requires, on a member who has nothing to list (they come from made-up fixtures):
+   - no prescriptions: `prescriptions --json` answers `[]`. `PRESCRIPTIONS_LIST_SHAPE` means the portal words it differently from "אין מרשמים להצגה".
+   - no lab orders: `lab-orders --json` answers `[]`. `LAB_ORDERS_LIST_SHAPE` means the page has no `.NoLabOrdersFound` element.
 
 ## Blockers to expect
 
@@ -34,6 +37,7 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
 | `CAPTCHA_REJECTED` / `OTP_PAGE_MISSING` | Wrong CAPTCHA or unexpected portal HTML — refresh image and retry. On reject, check `~/.config/clalit-mcp/captcha-rejected-*.json` (redacted field/POST keys) |
 | `REAUTHENTICATION_REQUIRED` | Idle/session expired — `login` again |
 | Empty labs list | Account has no rows in range, or date filter format mismatch |
+| `UPSTREAM_ERROR` / `UNEXPECTED_REDIRECT` / `PORTAL_TEMPORARY_FAULT` | Clalit did not serve the page; nothing was read. Try again later |
 | `NO_DOCUMENT` / `NOT_PDF` | Portal control id differs — capture sanitized detail HTML |
 
 ## HAR hygiene

@@ -31,6 +31,21 @@ describe("parseLabOrdersListHtml", () => {
     expect(parseLabOrdersListHtml(html)).toEqual([]);
   });
 
+  test("the page's chrome without the portal's empty mark is a shape error", () => {
+    const html = readFileSync(join(fixtures, "lab-orders-list-empty.html"), "utf8").replace("NoLabOrdersFound", "Other");
+    expect(() => parseLabOrdersListHtml(html)).toThrow(expect.objectContaining({ code: "LAB_ORDERS_LIST_SHAPE" }));
+  });
+
+  test("the portal's empty mark counts only when it is visible", () => {
+    const fixture = readFileSync(join(fixtures, "lab-orders-list-empty.html"), "utf8");
+    const mark = /<[a-z]+(?=[^>]*NoLabOrdersFound)/i;
+    for (const hidden of ['style="display:none"', "hidden", 'style="visibility: hidden"']) {
+      const html = fixture.replace(mark, (tag) => `${tag} ${hidden}`);
+      expect(html).not.toBe(fixture);
+      expect(() => parseLabOrdersListHtml(html)).toThrow(expect.objectContaining({ code: "LAB_ORDERS_LIST_SHAPE" }));
+    }
+  });
+
   test("Object moved + ReturnUrl LabOrderList is reauth, not empty list", () => {
     const html = `<html><head><title>Object moved</title></head><body>
 <h2>Object moved to <a href="/OnlineWeb/General/Login.aspx?ReturnUrl=%2fOnlineWeb%2fServices%2fLabOrders%2fLabOrderList.aspx">here</a>.</h2>

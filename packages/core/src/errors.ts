@@ -86,6 +86,9 @@ export class AuthenticationError extends ClalitError {
   }
 }
 
+/** Said wherever a page could not be read, so that a failure is never passed on as "there are none". */
+export const NOTHING_READ = "Nothing was read; this does not mean there are no records.";
+
 const UPSTREAM_MESSAGES: Record<string, string> = {
   TIMEOUT: "The Clalit request timed out (~30s). Try again on a stable network.",
   NETWORK_ERROR: "The Clalit request could not be completed (network error).",
@@ -96,7 +99,8 @@ const UPSTREAM_MESSAGES: Record<string, string> = {
   DOCUMENT_CHECK_FAILED: "Clalit could not prepare this document.",
   DETAIL_REDIRECTED: "The portal sent the result page elsewhere: the link had expired or its search was no longer the current one.",
   DETAIL_NOT_FOUND: "The row was not found in the hospital's list when the search was replayed.",
-  PORTAL_TEMPORARY_FAULT: "Clalit answered with its own 'temporary fault, try again later' in place of the results.",
+  PORTAL_TEMPORARY_FAULT: `Clalit answered with its own 'temporary fault, try again later'. ${NOTHING_READ}`,
+  UNEXPECTED_REDIRECT: `Clalit sent the request elsewhere instead of answering it. ${NOTHING_READ}`,
   UPSTREAM_ERROR: "The Clalit request could not be completed.",
 };
 

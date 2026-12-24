@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 
+- **A failed page is an error, not "no records"**: every list (labs, prescriptions, lab orders, documents, records, appointments, specializations, Clalit Smile services) now fails with a clear message when Clalit answers with an HTTP error, an unexpected redirect, a sign-in page or its own "temporary fault" text. Several of these used to return an empty list. Doctor search, Clalit Smile clinic search and free slots do the same.
+- **Empty lab orders and prescriptions** are accepted only when the page itself says there are none; any other page without rows is a shape error.
+- **Export**: a labs list that cannot be read no longer ends the export; it is named in `export-errors.json` and the export's README like the other lists.
 - **Cancelling and booking** (appointments and pharmacy visits) report done only once the visits list is proven to have come back: a cancel followed by an error page, an unrelated page, a redirect or an answer with no list used to read as done. A booking or cancel request that times out or gets an unreadable answer now says the outcome is unknown and to check `list_appointments` / `list_pharmacy_visits` before trying again.
 - **Docker health check**: the image asks `/healthz` on the sign-in port (`CLALIT_LOGIN_PORT`). Healthy means the server process answers, signed in or not; nothing is sent to Clalit.
 - **`/healthz`** (MCP): now returns only `{"ok":true}` (the `clalit` sign-in state is gone), to any host name, also while a sign-in is running.

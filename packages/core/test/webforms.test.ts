@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { ReauthenticationRequired } from "../src/errors.js";
 import {
+  assertNotFailedPage,
   buildPostBackBody,
   extractWebFormsState,
   isLoginRedirectTarget,
@@ -53,5 +55,26 @@ describe("webforms", () => {
 </body></html>`;
     expect(looksLikeLoginPage(html)).toBe(true);
     expect(looksLikeLabsListChrome(html)).toBe(false);
+  });
+
+  test("a visible fault or a sign-in page is not an empty page", () => {
+    const fault = "תקלה זמנית. נסה שוב מאוחר יותר";
+    expect(() => assertNotFailedPage(`<div><span>${fault}</span></div>`)).toThrow(/temporary fault/);
+    expect(() => assertNotFailedPage(`<p>${fault}</p>`)).toThrow(/temporary fault/);
+    expect(() => assertNotFailedPage(readFileSync(join(fixtures, "login-page.html"), "utf8"))).toThrow(ReauthenticationRequired);
+  });
+
+  test("hidden fault text in a normal page is ignored, also inside a shown wrapper", () => {
+    const fault = "<span>תקלה זמנית</span>";
+    for (const hidden of [
+      `<span style="display: none">תקלה זמנית</span>`,
+      `<div style="visibility:hidden">${fault}</div>`,
+      `<div class="NoDisplay">${fault}</div>`,
+      `<div hidden>${fault}</div>`,
+      `<script>var m = "<p>תקלה זמנית</p>";</script>`,
+      `<template>${fault}</template>`,
+    ]) {
+      expect(() => assertNotFailedPage(`<div>${hidden}</div>`)).not.toThrow();
+    }
   });
 });

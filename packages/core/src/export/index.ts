@@ -188,10 +188,18 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     if (!wanted("labs")) log("labs: skipped (--only)");
     else {
     log("labs");
-    const labs = await client.listLabs({ fromDate, toDate });
-    const archived = labs.map(withoutToken);
-    await putJson("labs/list.json", wrap("lab-list", archived, { range: { fromDate, toDate } }));
-    log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
+    let labs: ListedLab[] = [];
+    let archived: Omit<ListedLab, "refToken">[] = [];
+    try {
+      labs = await client.listLabs({ fromDate, toDate });
+      archived = labs.map(withoutToken);
+      await putJson("labs/list.json", wrap("lab-list", archived, { range: { fromDate, toDate } }));
+      log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
+    } catch (e) {
+      if (e instanceof ReauthenticationRequired) throw e;
+      problem("labs/list.json", e);
+      labs = [];
+    }
     const seen = new Set<string>();
     for (let i = 0; i < labs.length; i++) {
       const item = labs[i]!;
@@ -480,7 +488,9 @@ An absence here is not an absence in your history.
 
 ## What this export failed to collect
 
-${r.problems.length ? r.problems.map((p) => `- \`${p.where}\`: ${p.what}`).join("\n") : "Nothing: every request was answered."}
+${r.problems.length ? `A list named here was not read; that does not mean there is nothing on record. A \`list.json\` left from an earlier run is older than this export.
+
+${r.problems.map((p) => `- \`${p.where}\`: ${p.what}`).join("\n")}` : "Nothing: every request was answered."}
 
 \`export-errors.json\` holds the same list.
 `;

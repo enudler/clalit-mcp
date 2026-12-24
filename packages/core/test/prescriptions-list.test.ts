@@ -49,6 +49,13 @@ describe("parsePrescriptionsListHtml", () => {
     expect(parsePrescriptionsListHtml(html)).toEqual([]);
   });
 
+  test("the page's chrome without the portal's empty words, or with them hidden, is a shape error", () => {
+    const empty = readFileSync(join(fixtures, "prescriptions-list-empty.html"), "utf8");
+    const shape = expect.objectContaining({ code: "PRESCRIPTIONS_LIST_SHAPE" });
+    expect(() => parsePrescriptionsListHtml(empty.replace("אין מרשמים להצגה", ""))).toThrow(shape);
+    expect(() => parsePrescriptionsListHtml(empty.replace('divPrescriptions"', 'divPrescriptions" style="display:none"'))).toThrow(shape);
+  });
+
   test("Object moved + ReturnUrl PatientPrescriptions is reauth, not empty list", () => {
     const html = `<html><head><title>Object moved</title></head><body>
 <h2>Object moved to <a href="/OnlineWeb/General/Login.aspx?ReturnUrl=%2fOnlineWeb%2fServices%2fMedicine%2fPatientPrescriptionsex.aspx">here</a>.</h2>

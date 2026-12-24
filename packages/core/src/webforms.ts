@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { ParseError } from "./errors.js";
+import { ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 
 export interface WebFormsState {
   viewState: string;
@@ -172,4 +172,34 @@ export function looksLikeLabOrdersListChrome(html: string): boolean {
     return true;
   }
   return /LabOrderList\.aspx/i.test(html) && /__VIEWSTATE/i.test(html) && !/ReturnUrl=/i.test(html);
+}
+
+/** The page as a person sees it: what is hidden, and what is never shown as text, is taken out. */
+export function visiblePage(html: string): cheerio.CheerioAPI {
+  const $ = cheerio.load(html);
+  $("script, style, template, noscript, [hidden], .NoDisplay").remove();
+  $("[style]")
+    .filter((_, el) => /display\s*:\s*none|visibility\s*:\s*hidden/i.test($(el).attr("style") ?? ""))
+    .remove();
+  return $;
+}
+
+/** "תקלה זמנית. נסה שוב מאוחר יותר" shown where the results would be (not merely present in the page's hidden messages). */
+function looksLikePortalFault(html: string): boolean {
+  const $ = visiblePage(html);
+  return $("span, div, p")
+    .toArray()
+    .some((el) => {
+      const text = $(el).text();
+      return /תקלה זמנית/.test(text) && text.length <= 400;
+    });
+}
+
+/**
+ * Called before a page with no rows is read as an empty list: a sign-in page or the portal's own
+ * "temporary fault" is not "no records".
+ */
+export function assertNotFailedPage(html: string): void {
+  if (looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+  if (looksLikePortalFault(html)) throw new UpstreamError("PORTAL_TEMPORARY_FAULT", 200);
 }

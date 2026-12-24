@@ -1,8 +1,8 @@
 import * as cheerio from "cheerio";
 import { PORTAL_ORIGIN } from "../constants.js";
-import { ParseError, ReauthenticationRequired } from "../errors.js";
+import { ParseError } from "../errors.js";
 import { openRef, signRef } from "../ref-signing.js";
-import { looksLikeLoginPage } from "../webforms.js";
+import { assertNotFailedPage } from "../webforms.js";
 import { documentSource } from "./sources.js";
 import type { DocumentListItem, DocumentRef } from "./types.js";
 
@@ -97,7 +97,7 @@ export function parseDocumentsListHtml(html: string, sourceId: string): Document
     });
   });
 
-  if (items.length === 0 && looksLikeLoginPage(html)) throw new ReauthenticationRequired();
+  if (items.length === 0) assertNotFailedPage(html);
   return items;
 }
 

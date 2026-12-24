@@ -10,7 +10,7 @@ import {
   MIN_REQUEST_GAP_MS,
   PORTAL_ORIGIN,
 } from "./constants.js";
-import { ClalitError, ReauthenticationRequired, UpstreamError } from "./errors.js";
+import { ClalitError, NOTHING_READ, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import type { ClalitSession } from "./session.js";
 import {
   isLoginRedirectTarget,
@@ -429,6 +429,20 @@ export async function readText(response: Response, maxBytes = 2_000_000): Promis
   const buf = Buffer.from(await readBody(response));
   if (buf.byteLength > maxBytes) throw new UpstreamError("RESPONSE_TOO_LARGE");
   return buf.toString("utf8");
+}
+
+/** Refuses any final answer but a 200: an error page or a redirect holds no records to read. */
+export function assertPageStatus(status: number): void {
+  if (status === 200) return;
+  if (status >= 300 && status < 400) throw new UpstreamError("UNEXPECTED_REDIRECT", status);
+  throw new UpstreamError("UPSTREAM_ERROR", status, `Clalit answered with HTTP ${status}. ${NOTHING_READ}`);
+}
+
+/** A page's text, only when the answer is a 200. */
+export async function readPage(response: Response): Promise<string> {
+  const text = await readText(response);
+  assertPageStatus(response.status);
+  return text;
 }
 
 export async function readBytes(response: Response, maxBytes = 15_000_000): Promise<Uint8Array> {

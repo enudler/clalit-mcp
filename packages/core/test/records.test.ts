@@ -204,6 +204,13 @@ describe("pages of their own shape", () => {
     expect(parseApiJson("null", "blood_type")).toEqual([]);
   });
 
+  test("api json: an answer that is not JSON is an error, an empty one is an empty list", () => {
+    for (const bad of ["<html><body>nope</body></html>", "", "  ", '[{"RecordId":', JSON.stringify("<html></html>"), "false", "true", "0", "7", JSON.stringify("false")]) {
+      expect(() => parseApiJson(bad, "vaccinations")).toThrow(expect.objectContaining({ code: "API_ANSWER_SHAPE" }));
+    }
+    for (const empty of ["null", "[]", "{}", '""', '{"Results":"[]"}']) expect(parseApiJson(empty, "vaccinations")).toEqual([]);
+  });
+
   test("hospital lab rows keep their detail link resolved against the page", () => {
     const html = `<table class="ClalitGridTable" id="x_gvTestListInDateRange"><tr><th>תאריך</th><th>תחום</th><th></th></tr>
 <tr class="ClalitGridRow"><td>02.09.2026</td><td>המטולוגיה</td><td><a href="HospitalsLabTestDetails.aspx?s=AA%3d%3d&amp;d=BB&amp;h=CC%3d">הצגה</a></td></tr></table>`;
