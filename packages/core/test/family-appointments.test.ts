@@ -14,13 +14,18 @@ const tab = (i: number, name: string, selected: boolean): string =>
  * A portal with a parent and two children. `switches` says whether a tab click
  * takes; `greets` is who the appointments application says it opened for.
  */
-function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean; visitTypeLink?: string; listFailsAfterWrite?: boolean; listAfterWrite?: (greeted: string) => Response | Error; emptyRow?: boolean; alone?: boolean; otherVisit?: boolean } = {}) {
+function portal(options: { switches?: boolean; greets?: string; slotLink?: string; secondDoctor?: boolean; visit?: boolean; cancelTakes?: boolean; bookTakes?: boolean; visitTypeLink?: string; listFailsAfterWrite?: boolean; listAfterWrite?: (greeted: string) => Response | Error; writeAnswer?: () => Response | Error; emptyRow?: boolean; alone?: boolean; otherVisit?: boolean } = {}) {
   const names = ["Parent", "Kid", "Other"];
   let selected = 0;
   let visit = options.visit ?? false;
   const visitHtml = `<li class="visit"><span class="visitDateTime">21.12.2026</span><span class="visitDateTime">17:10</span><span class="doctorName">Dr A</span><a class="cancelVisitButton" data-action-link="/Zimunet/Visit/ShowCancelVisit/v1"></a></li>`;
   const json = (data: unknown) => new Response(JSON.stringify({ errorType: 0, data }), { headers: { "content-type": "application/json" } });
   const requests: string[] = [];
+  const answerWrite = (): Response => {
+    const answer = options.writeAnswer?.() ?? json({});
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
   const written = (): boolean => requests.some((r) => /\/(Create|Cancel)\//.test(r));
   const listHtml = (): string => {
     const other = options.otherVisit ? visitHtml.replace("17:10", "09:00") : "";
@@ -56,7 +61,11 @@ function portal(options: { switches?: boolean; greets?: string; slotLink?: strin
       if (url.pathname === "/Zimunet/Visit/ShowCancelVisit/v1") return json(`<div id="visitSummary">Dr A 21.12.2026 17:10</div><a id="cancelVisitButtonOk" data-action-link="/Zimunet/Visit/Cancel/v1"></a>`);
       if (url.pathname === "/Zimunet/Visit/Cancel/v1") {
         if (options.cancelTakes !== false) visit = false;
-        return json({});
+        return answerWrite();
+      }
+      if (url.pathname.startsWith("/Zimunet/AvailableVisit/Create/")) {
+        if (options.bookTakes) visit = true;
+        return answerWrite();
       }
       if (url.pathname === "/Zimunet/AvailableVisit/Family/Family") {
         return html(
@@ -225,6 +234,56 @@ describe("appointments", () => {
     const result = await appointments(p).cancel(undefined, booking, true);
     expect(result).toMatchObject({ done: true });
     expect(result.member).toBeUndefined();
+  });
+
+  const raw = (body: string, status = 200) => () => new Response(body, { status });
+  /** Runs one cancel and one booking against a portal that answers the write so, and returns what each threw. */
+  const writes = async (writeAnswer: () => Response | Error, takes: boolean) => {
+    const cancelled = portal({ visit: true, cancelTakes: takes, writeAnswer });
+    const booked = portal({ bookTakes: takes, writeAnswer });
+    const results = [];
+    for (const [p, run] of [
+      [cancelled, () => appointments(cancelled).cancel("Kid", booking, true)],
+      [booked, () => appointments(booked).book("Kid", { kind: "family" }, booking, true)],
+    ] as const) {
+      const err = (await run().then(() => undefined, (e: Error) => e))!;
+      expect(creates(p)).toHaveLength(1);
+      const sent = p.requests.findIndex((r) => /\/(Create|Cancel)\//.test(r));
+      results.push({ err, after: p.requests.slice(sent + 1) });
+    }
+    return results;
+  };
+
+  test.each([true, false])("a write that times out (taking effect: %s) is unknown, and no list is read", async (takes) => {
+    for (const { err, after } of await writes(() => new UpstreamError("TIMEOUT"), takes)) {
+      expect(err.message).toMatch(/outcome is not known \(the request timed out\).*check list_appointments/);
+      expect(err.message).not.toMatch(/Try again|stable network/);
+      expect(after).toEqual([]);
+    }
+  });
+
+  test.each([
+    ["a network error", () => new UpstreamError("NETWORK_ERROR")],
+    ["a bot challenge on a 200", () => new UpstreamError("BOT_CHALLENGE", 200)],
+    ["an HTML 500", raw("<html>error</html>", 500)],
+    ["null", raw("null")],
+    ["an empty object", raw("{}")],
+  ])("a write answered with %s is unknown", async (_, writeAnswer) => {
+    for (const { err, after } of await writes(writeAnswer, true)) {
+      expect(err.message).toMatch(/outcome is not known.*check list_appointments/);
+      expect(after).toEqual([]);
+    }
+  });
+
+  test.each([
+    ["a refusal", raw(JSON.stringify({ errorType: 3, data: "not allowed" })), /^not allowed$/],
+    ["errorType 2", raw(JSON.stringify({ errorType: 2 })), /^Sign in to Clalit again\.$/],
+    ["the transport's sign-in request", () => new ReauthenticationRequired(401), /^Sign in to Clalit again\.$/],
+    ["a 403 bot challenge", () => new UpstreamError("BOT_CHALLENGE", 403), /^Imperva blocked/],
+  ])("%s to a write reads as it is", async (_, writeAnswer, message) => {
+    for (const { err } of await writes(writeAnswer, false)) {
+      expect(err.message).toMatch(message);
+    }
   });
 
   test("asks which doctor when several have the slot", async () => {

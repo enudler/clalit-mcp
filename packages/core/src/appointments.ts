@@ -10,7 +10,7 @@
  */
 import * as cheerio from "cheerio";
 import { PORTAL_ORIGIN } from "./constants.js";
-import { ClalitError, ParseError, ReauthenticationRequired } from "./errors.js";
+import { ClalitError, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import { FamilyError, type FamilyScope } from "./family.js";
 import type { ClalitTransport } from "./transport.js";
 import { readText } from "./transport.js";
@@ -410,7 +410,7 @@ export class ClalitAppointments {
         throw new AppointmentError("This slot is an in-clinic visit only.");
       }
       refuseMove(createLink);
-      const answer = await this.#ajax(this.#link(createLink, CREATE_PATH));
+      const answer = await this.#write(createLink, CREATE_PATH);
 
       const visit = (await this.#visitsAfterWrite(greeted)).find((v) => v.date === date && v.time === slot.time);
       if (!visit) {
@@ -441,7 +441,7 @@ export class ClalitAppointments {
       if (!execute) return { done: false, ...(selected ? { member: selected } : {}), summary };
       if (shown !== undefined && shown !== summary) throw new AppointmentError(`The visit changed since the preview. It would now be: ${summary}. Preview again.`);
 
-      const answer = await this.#ajax(this.#link(confirm, CANCEL_PATH));
+      const answer = await this.#write(confirm, CANCEL_PATH);
       const still = (await this.#visitsAfterWrite(greeted)).some((v) => v.date === date && v.time === selector.time && v.doctor === visit.doctor);
       if (still) throw new AppointmentError(`The visit is still listed after the request. The portal said: ${said(answer) || "nothing"}.`);
       return { done: true, ...(selected ? { member: selected } : {}), summary };
@@ -462,6 +462,24 @@ export class ClalitAppointments {
       if (!location) throw new ParseError("NO_PHARMACY_HANDOVER", "The appointments application did not hand over to pharmacy booking.");
       return location;
     });
+  }
+
+  /**
+   * Sends a booking or a cancellation, once. A refusal is passed on as it is; any
+   * other failure, or an answer that is not the application's, leaves the outcome unknown.
+   */
+  async #write(link: string, expected: RegExp): Promise<AjaxAnswer> {
+    const path = this.#link(link, expected); // Outside the try: a rejected link means nothing was sent.
+    try {
+      const answer = await this.#ajax(path);
+      if (typeof answer?.errorType !== "number") throw new ParseError("NO_ANSWER", "The appointments application did not answer in its usual shape.");
+      return answer;
+    } catch (err) {
+      // A bot challenge refuses only with 401 or 403: the text it is told by can also sit on an ordinary page.
+      const blocked = err instanceof UpstreamError && err.code === "BOT_CHALLENGE" && (err.status === 401 || err.status === 403);
+      if (blocked || err instanceof AppointmentError || err instanceof ReauthenticationRequired) throw err;
+      throw unknownOutcome(err, "list_appointments");
+    }
   }
 
   /**
@@ -642,8 +660,8 @@ export class ClalitAppointments {
     } catch {
       throw new ParseError("NOT_JSON", "The appointments application did not answer in its usual shape.");
     }
-    if (answer.errorType === 2) throw new ReauthenticationRequired();
-    if (answer.errorType === 3) throw new AppointmentError(said(answer) || "The appointments application refused the request.");
+    if (answer?.errorType === 2) throw new ReauthenticationRequired();
+    if (answer?.errorType === 3) throw new AppointmentError(said(answer) || "The appointments application refused the request.");
     return answer;
   }
 }
