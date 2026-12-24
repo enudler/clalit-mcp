@@ -65,6 +65,8 @@ npx tsx packages/cli/src/main.ts logout
 
 An error from a list means nothing was read. Never tell the user there are none (no allergies, diagnoses, medicines, results or visits) after an error; say the list could not be read and try again later. In an export, the same goes for every list named in `export-errors.json`.
 
+Labs, prescriptions and records are read up to 40 pages per search. A cut answer says `truncated: true` (in `--json` and MCP answers; on stderr otherwise; in an export, under "Lists that are not complete" in its README). Never present a cut list as complete: say it is not, give `oldestDateRead`, and ask for a narrower range to read the rest.
+
 Take `ref` and prescription row fields from list output. Do not invent tokens.
 
 When the user wants their whole history, a copy to keep, or many results at once, run `export` once and read the

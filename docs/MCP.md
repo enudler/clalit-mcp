@@ -38,6 +38,10 @@ Pharmacy visits (25–29) exist only with `CLALIT_ALLOW_PHARMACY=1`: they sign t
 28. `book_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `pharmacy`, `date`, `time`, optional `city`; preview, then `confirmation`
 29. `cancel_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `date`, `time`; preview, then `confirmation`
 
+### Long histories
+
+`list_labs`, `list_prescriptions` and `list_records` read up to 40 pages per search. When that limit stops a read and the portal has more pages, the answer says `truncated: true`, with `oldestDateRead` (`dd.MM.yyyy`, when a row has a readable date) and `advice` to ask for a narrower range; `data` stays a plain list. With several searches (one per hospital, say), `oldestDateRead` is the newest of the cut searches' oldest dates. A complete answer has none of these keys.
+
 Booking a specialist has not been verified against the live portal yet. Read the preview before confirming, and check `list_appointments` afterwards.
 
 ## Sign-in page

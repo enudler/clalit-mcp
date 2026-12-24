@@ -23,6 +23,8 @@ npx tsx packages/cli/src/main.ts mcp
 
 `login` opens a loopback browser page for CAPTCHA + SMS OTP. `--http` is accepted as a no-op alias. `login --browser` instead opens your own Chrome at the portal's sign-in page, lets you sign in there by any road the site offers (permanent password, or SMS), and takes the signed-in cookies as the session once the labs list opens with them; `--record` also writes a value-free record of the sign-in's request shapes (see [AUTH.md](AUTH.md)); `--keep-open` leaves the browser window open afterwards (the CLI exits either way).
 
+`labs`, `prescriptions` and `records` read up to 40 pages per search. A cut answer says `truncated: true` in `--json`, with `oldestDateRead` and `advice`; without `--json` the advice goes to stderr. The exit code stays `0`.
+
 Exit codes: `0` success, `1` operation failure, `2` usage, `3` login / Imperva block.
 
 `export` writes `clalit-export-<today>/` (Israel's calendar; `clalit-export-<member>-<today>/` with `--member`, and its README names the member) with `labs/`, `prescriptions/`, `lab-orders/`, `documents/<source>/` and `records/<source>/` (a `list.json` and, where the portal offers PDFs, `files/*.pdf` per source; `hospital_labs/details/` holds each draw's results) and the
@@ -30,4 +32,4 @@ root files `README.md` (the export's data dictionary, for an assistant), `export
 Requests are paced 300 ms apart; a failed item is filed and the export continues (a result the portal has no PDF for is
 skipped, not filed: its detail says `hasDocument: false`); an ended session stops it with
 exit `3` and keeps what was collected (rerun into the same folder to continue). `--from`/`--to` filter labs only
-(default `01.01.1990` to today); prescriptions, lab orders, documents and records are always exported in full; `--no-documents` skips every PDF. Reads only; `--member <first name>` reads a linked family member's record.
+(default `01.01.1990` to today); prescriptions, lab orders, documents and records are always exported in full; `--no-documents` skips every PDF. A list cut at the 40-page limit is not a failure: its `list.json` says `truncated: true`, and the export's README names it with a command that reads the older rows. Reads only; `--member <first name>` reads a linked family member's record.
