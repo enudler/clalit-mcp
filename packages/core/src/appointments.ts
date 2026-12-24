@@ -302,6 +302,21 @@ const htmlText = (value: unknown): string => {
 /** What the application said in words, when an answer carries a message in place of a result. */
 const said = (answer: AjaxAnswer): string => htmlText(answer.data) || htmlText(answer.message);
 
+/** Called before a read is answered "none": the fragments it came with must not be a failure. */
+function assertNotFailedAnswer(answer: AjaxAnswer, ...fragments: unknown[]): void {
+  for (const fragment of [answer.data, answer.message, ...fragments]) {
+    // Wrapped, so that words sent with no tags of their own are looked at too.
+    if (typeof fragment === "string") assertNotFailedPage(`<div>${fragment}</div>`);
+  }
+}
+
+/** A search answer as rows; an empty result only when its fragment did not fail. */
+function found(answer: AjaxAnswer): ReturnType<typeof parseDoctors> {
+  const result = typeof answer.data === "string" ? parseDoctors(answer.data) : { summary: said(answer), doctors: [] };
+  if (result.doctors.length === 0) assertNotFailedAnswer(answer);
+  return result;
+}
+
 export class ClalitAppointments {
   constructor(
     private readonly transport: ClalitTransport,
@@ -542,6 +557,7 @@ export class ClalitAppointments {
     const page = await this.#page(path);
     const context = parseSlotsContext(page);
     let shown = parseSlots(page);
+    if (shown.slots.length === 0) assertNotFailedPage(page);
     let availableDays = context.availableDays;
     const wanted = date ? pad(date) : undefined;
     if (wanted && wanted !== shown.date) {
@@ -549,13 +565,17 @@ export class ClalitAppointments {
       if (!day) throw new AppointmentError("Dates are dd.MM.yyyy.");
       const query = `id=${context.visitId}&professionType=${context.professionType}&month=${Number(month)}&year=${year}&isUpdateVisit=False`;
       if (!shown.date || shown.date.slice(3) !== wanted.slice(3)) {
-        const monthly = (await this.#ajax(`/Zimunet/AvailableVisit/GetMonthlyAvailableVisit?${query}`)).data as { availableDays?: string[] } | null;
-        availableDays = (monthly?.availableDays ?? []).map(pad);
+        const monthly = await this.#read(`/Zimunet/AvailableVisit/GetMonthlyAvailableVisit?${query}`);
+        availableDays = ((monthly.data as { availableDays?: string[] } | null)?.availableDays ?? []).map(pad);
+        if (availableDays.length === 0) assertNotFailedAnswer(monthly);
       }
       shown = { date: wanted, slots: [] };
       if (availableDays.includes(wanted)) {
-        const daily = (await this.#ajax(`/Zimunet/AvailableVisit/GetDailyAvailableVisit?${query}&day=${Number(day)}`)).data as { dailyAvailableVisits?: string };
-        const parsed = parseSlots(daily.dailyAvailableVisits ?? "");
+        const daily = await this.#read(`/Zimunet/AvailableVisit/GetDailyAvailableVisit?${query}&day=${Number(day)}`);
+        if (!daily.data) assertNotFailedAnswer(daily);
+        const { dailyAvailableVisits } = daily.data as { dailyAvailableVisits?: string };
+        const parsed = parseSlots(dailyAvailableVisits ?? "");
+        if (parsed.slots.length === 0) assertNotFailedAnswer(daily, dailyAvailableVisits);
         if (parsed.date === wanted) shown = parsed;
       }
     }
@@ -583,9 +603,11 @@ export class ClalitAppointments {
       IsSearchDiariesByDistricts: String(query.nearby ?? true),
       SelectedDoctorName: query.doctorName ?? "",
     });
-    let answer = await this.#ajax(SEARCH_DIARIES, body);
-    if (query.page && query.page > 1) answer = await this.#ajax(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`);
-    return typeof answer.data === "string" ? parseDoctors(answer.data) : { summary: said(answer), doctors: [] };
+    // The first answer is checked even when a later page is asked for: paging follows the search it came from.
+    const first = await this.#read(SEARCH_DIARIES, body);
+    const result = found(first);
+    if (!query.page || query.page <= 1) return result;
+    return found(await this.#read(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`));
   }
 
   async #searchSmile(query: SmileSearch): Promise<{ summary: string; pages: number; clinics: Array<SmileClinic & { link?: string }> }> {
@@ -598,11 +620,11 @@ export class ClalitAppointments {
       SelectedCityName: query.city ?? form.defaultCity,
       IsShowClinicsFromAreaCity: "1",
     });
-    const first = await this.#ajax(SEARCH_SMILE, body);
+    const first = await this.#read(SEARCH_SMILE, body);
+    let result = found(first);
     const pages = Math.max(1, ...[...String(first.data).matchAll(/SmileClinic\/Paging\?pageNumber=(\d+)/g)].map((m) => Number(m[1])));
-    const answer = query.page && query.page > 1 ? await this.#ajax(`/Zimunet/SmileClinic/Paging?pageNumber=${Math.trunc(query.page)}`) : first;
-    if (typeof answer.data !== "string") return { summary: said(answer), pages, clinics: [] };
-    const { summary, doctors } = parseDoctors(answer.data);
+    if (query.page && query.page > 1) result = found(await this.#read(`/Zimunet/SmileClinic/Paging?pageNumber=${Math.trunc(query.page)}`));
+    const { summary, doctors } = result;
     return { summary, pages, clinics: doctors.map(({ doctor: _, profession: __, ...clinic }) => clinic) };
   }
 
@@ -633,8 +655,17 @@ export class ClalitAppointments {
     return readPage(await this.#request(path));
   }
 
+  /** The answer to a search or a slot read: like a page, only a 200 is one. */
+  async #read(path: string, body?: URLSearchParams): Promise<AjaxAnswer> {
+    return this.#answer(await readPage(await this.#request(path, body)));
+  }
+
+  /** A dialog, a booking or a cancellation; a change is judged by reading the visits again, not by its status. */
   async #ajax(path: string, body?: URLSearchParams): Promise<AjaxAnswer> {
-    const raw = await readText(await this.#request(path, body));
+    return this.#answer(await readText(await this.#request(path, body)));
+  }
+
+  #answer(raw: string): AjaxAnswer {
     let answer: AjaxAnswer;
     try {
       answer = JSON.parse(raw) as AjaxAnswer;

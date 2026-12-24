@@ -234,6 +234,73 @@ describe("appointments lists on a failed page", () => {
   });
 });
 
+describe("appointment searches and free slots on a failed read", () => {
+  const faultText = "תקלה זמנית. נסה שוב מאוחר יותר";
+  const fault = `<div><span>${faultText}</span></div>`;
+  const answer = (data: unknown, message?: string, status = 200) =>
+    new Response(JSON.stringify({ errorType: 1, data, message }), { status, headers: { "content-type": "application/json" } });
+  const ok = (data: unknown) => () => new Response(JSON.stringify({ errorType: 0, data }), { headers: { "content-type": "application/json" } });
+  const form = () =>
+    new Response(`<select id="SelectedSpecializationCode"><option value="1" data-groups="[1]">Skin</option></select>`, { headers: { "content-type": "text/html" } });
+  const slotsPage = (slots: string) => () =>
+    new Response(
+      `<div id="diaryName">Family</div><div id="queues"><header>day 21.12.2026</header>${slots}</div><script>z.init({ AvailableVisits: { availableDays: ['21.12.2026', '22.12.2026'], visitId: '0', professionType: 'Family' } })</script>`,
+      { headers: { "content-type": "text/html" } },
+    );
+  const SEARCH = "/Zimunet/Diary/SearchDiaries";
+  const SMILE_SEARCH = "/Zimunet/SmileClinic/SearchSmileClinicsDiaries";
+  const MONTHLY = "/Zimunet/AvailableVisit/GetMonthlyAvailableVisit";
+  const DAILY = "/Zimunet/AvailableVisit/GetDailyAvailableVisit";
+
+  function appointments(answers: Record<string, () => Response>): ClalitAppointments {
+    const p = portal();
+    const routes: Record<string, () => Response> = {
+      "/Zimunet/Diary": form,
+      "/Zimunet/SmileClinic/Index/ClalitSmile": form,
+      "/Zimunet/AvailableVisit/Family/Family": slotsPage(""),
+      ...answers,
+    };
+    const transport = {
+      request: async (input: string, init?: never) => routes[new URL(input, PORTAL_ORIGIN).pathname]?.() ?? p.transport.request(input, init),
+    } as unknown as ClalitTransport;
+    return new ClalitAppointments(transport, new FamilyScope(transport));
+  }
+
+  const reads: Array<{ name: string; path: string; read: (a: ClalitAppointments) => Promise<unknown> }> = [
+    { name: "doctor search", path: SEARCH, read: (a) => a.searchDoctors(undefined, { specialization: "Skin" }) },
+    { name: "doctor search, page 2", path: "/Zimunet/Diary/Paging", read: (a) => a.searchDoctors(undefined, { specialization: "Skin", page: 2 }) },
+    { name: "Smile clinic search", path: SMILE_SEARCH, read: (a) => a.searchSmileClinics(undefined, { service: "Skin" }) },
+    { name: "Smile clinic search, page 2", path: "/Zimunet/SmileClinic/Paging", read: (a) => a.searchSmileClinics(undefined, { service: "Skin", page: 2 }) },
+    { name: "monthly slots", path: MONTHLY, read: (a) => a.slots(undefined, { kind: "family" }, "05.01.2027") },
+    { name: "daily slots", path: DAILY, read: (a) => a.slots(undefined, { kind: "family" }, "22.12.2026") },
+  ];
+  const others = { [SEARCH]: ok(""), [SMILE_SEARCH]: ok("") };
+
+  test.each(reads)("$name: a status other than 200 and the fault text are errors, never none", async ({ path, read }) => {
+    const failing = (response: () => Response) => read(appointments({ ...others, [path]: response }));
+    await expect(failing(() => answer(null, undefined, 500))).rejects.toMatchObject({ code: "UPSTREAM_ERROR", status: 500 });
+    await expect(failing(() => answer(null, undefined, 302))).rejects.toMatchObject({ code: "UNEXPECTED_REDIRECT" });
+    const fragment = path === DAILY ? { dailyAvailableVisits: fault } : fault;
+    for (const response of [() => answer(fragment), () => answer(null, faultText), () => answer(faultText)]) {
+      await expect(failing(response)).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+    }
+  });
+
+  test("a fault on the slots page itself is an error", async () => {
+    const a = appointments({ "/Zimunet/AvailableVisit/Family/Family": slotsPage(fault) });
+    await expect(a.slots(undefined, { kind: "family" })).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+  });
+
+  test("searches and days with nothing in them are still none, hidden fault text included", async () => {
+    const empty = `<h2>No results</h2><div style="display:none">${faultText}</div>`;
+    const a = appointments({ [SEARCH]: ok(empty), [SMILE_SEARCH]: ok(empty), [MONTHLY]: ok({ availableDays: [] }), [DAILY]: ok({ dailyAvailableVisits: empty }) });
+    expect(await a.searchDoctors(undefined, { specialization: "Skin" })).toEqual({ summary: "No results", doctors: [] });
+    expect(await a.searchSmileClinics(undefined, { service: "Skin" })).toMatchObject({ clinics: [] });
+    expect(await a.slots(undefined, { kind: "family" }, "05.01.2027")).toMatchObject({ availableDays: [], slots: [] });
+    expect(await a.slots(undefined, { kind: "family" }, "22.12.2026")).toMatchObject({ slots: [] });
+  });
+});
+
 describe("who is selected", () => {
   test("a page without the family control is not taken for the owner's", async () => {
     const transport = { request: async () => new Response("<html><body>temporary fault</body></html>", { headers: { "content-type": "text/html" } }) } as unknown as ClalitTransport;
