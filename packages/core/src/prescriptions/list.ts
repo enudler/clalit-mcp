@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
-import { ParseError } from "../errors.js";
-import { assertNotFailedPage, looksLikePrescriptionsListChrome } from "../webforms.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
+import { assertNotFailedPage, looksLikePrescriptionsListChrome, visiblePage } from "../webforms.js";
 import type { PrescriptionListItem, PrescriptionMedicine } from "./types.js";
 
 
@@ -124,6 +124,11 @@ function extractMedicineDisplayName(
   return undefined;
 }
 
+/** An empty list only when the portal's own page says so: its chrome alone is also on a failed page. */
+function saysNoPrescriptions(html: string): boolean {
+  return looksLikePrescriptionsListChrome(html) && cleanText(visiblePage(html).root().text()).includes("אין מרשמים להצגה");
+}
+
 /**
  * Parse PatientPrescriptionsex.aspx HTML into own prescription rows.
  * Uses rptPatientPrescriptions → nested rptMedicine with data-* attrs only.
@@ -145,8 +150,8 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
 
   if (nodes.length === 0) {
     assertNotFailedPage(html);
-    if (looksLikePrescriptionsListChrome(html)) return [];
-    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", "Prescriptions list repeaters not found.");
+    if (saysNoPrescriptions(html)) return [];
+    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `Prescriptions list repeaters not found. ${NOTHING_READ}`);
   }
 
   const byRx = new Map<string, PrescriptionListItem>();
@@ -215,8 +220,8 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
   const items = [...byRx.values()].filter((i) => i.medicines.length > 0);
   if (items.length === 0) {
     assertNotFailedPage(html);
-    if (looksLikePrescriptionsListChrome(html)) return [];
-    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", "Prescriptions list repeaters not found.");
+    if (saysNoPrescriptions(html)) return [];
+    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `Prescriptions list repeaters not found. ${NOTHING_READ}`);
   }
   return items;
 }
