@@ -202,7 +202,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     if (!failed.length || !sink.readJson || !(await sink.exists(rel))) return rows;
     const previous = (await sink.readJson(rel).catch(() => undefined)) as { data?: unknown } | undefined;
     if (!Array.isArray(previous?.data)) return rows;
-    const key = (row: Omit<RecordRow, "refToken">) => JSON.stringify([row.cells, row.ref?.actionUrl ?? ""]);
+    const key = (row: Omit<RecordRow, "refToken">) => JSON.stringify([row.context?.value ?? "", row.cells, row.ref?.actionUrl ?? ""]);
     const read = new Set(rows.map(key));
     const values = new Set(failed.map((h) => h.value));
     const earlier = (previous.data as Array<Omit<RecordRow, "refToken"> | null>).filter(
@@ -217,11 +217,15 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   let stopped = false;
   let withoutDocument = 0;
   const wanted = (id: string) => !options.only || options.only.includes(id);
-  /** Writes a list, unless it came back empty where an earlier run had rows: a portal hiccup must not erase an archive. */
-  const putList = async (rel: string, rows: unknown[], value: unknown): Promise<boolean> => {
+  /**
+   * Writes a list, unless it came back empty where an earlier run had rows: a portal hiccup must not erase an archive.
+   * `marks` say what this run could not read; a kept list gets them too.
+   */
+  const putList = async (rel: string, rows: unknown[], value: unknown, marks?: Record<string, unknown>): Promise<boolean> => {
     if (rows.length === 0 && sink.readJson && (await sink.exists(rel))) {
       const previous = (await sink.readJson(rel).catch(() => undefined)) as { data?: unknown[] } | undefined;
       if (Array.isArray(previous?.data) && previous.data.length > 0) {
+        if (marks) await sink.putJson(rel, { ...previous, ...marks });
         count(rel);
         problem(rel, `the portal answered with no rows where the previous run had ${previous.data.length}; the previous list is kept`);
         return false;
@@ -428,9 +432,10 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         let failed: FailedHospital[] = [];
         rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
         const listed = await withEarlierRows(`${folder}/list.json`, rows.map(withoutToken), failed);
-        const marks = { ...marked(cut), ...(failed.length ? { incomplete: true, failedHospitals: failed.map((h) => h.name) } : {}) };
+        const unread = failed.length ? { incomplete: true, failedHospitals: failed.map((h) => h.name) } : undefined;
+        const marks = { ...marked(cut), ...unread };
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
-        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks }));
+        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks }), unread);
         noteFailed(`${folder}/list.json`, failed);
         if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "row" : "rows"}`);

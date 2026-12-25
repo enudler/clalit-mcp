@@ -451,12 +451,20 @@ describe("exportAll with hospitals that could not be read", () => {
     expect(sink.json(REL).data).toEqual([row("1", "new"), row("2", "c"), row("2", "b")]);
   });
 
-  test("a rerun with no rows keeps the whole previous list and still names the hospital", async () => {
+  test("a rerun keeps a failed hospital's row that another hospital also has", async () => {
+    const sink = new MemorySink();
+    const same = (hospital: string) => ({ ...row(hospital, "a"), cells: ["a"] });
+    await exportAll(visits([same("1"), same("2")], false), sink, clock);
+    await exportAll(visits([same("1")], true), sink, clock);
+    expect(sink.json(REL).data).toEqual([same("1"), same("2")]);
+  });
+
+  test("a rerun with no rows keeps the previous data, marks the list and names the hospital", async () => {
     const sink = new MemorySink();
     await exportAll(visits([row("1", "a"), row("2", "b")], false), sink, clock);
-    const earlier = sink.files.get(REL);
+    const earlier = sink.json(REL);
     const report = await exportAll(visits([], true), sink, clock);
-    expect(sink.files.get(REL)).toBe(earlier);
+    expect(sink.json(REL)).toEqual({ ...earlier, incomplete: true, failedHospitals: ["בית חולים 2"] });
     expect(report.incomplete).toEqual([{ where: REL, failedHospitals: ["בית חולים 2"] }]);
   });
 });
