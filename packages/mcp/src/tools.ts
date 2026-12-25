@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, truncationFields, type ClalitClient, type ClalitGateway, type Truncation } from "@clalit/core";
+import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, failedHospitalFields, truncationFields, type ClalitClient, type ClalitGateway, type FailedHospital, type Truncation } from "@clalit/core";
 import { loadSession } from "@clalit/cli/store";
 import { z } from "zod";
 
@@ -342,9 +342,11 @@ export const recordRefSchema = z.object({
 export async function listRecordsTool(args: z.infer<typeof listRecordsSchema>) {
   const client = await getClient();
   let cut: Truncation | undefined;
-  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; } });
+  let failed: FailedHospital[] | undefined;
+  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
   return {
     ...truncationFields(cut),
+    ...failedHospitalFields(failed),
     data: data.map((row) => ({
       source: row.source,
       date: row.date,

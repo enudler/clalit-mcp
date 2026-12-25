@@ -183,12 +183,14 @@ describe("a failure partway through a list gives no partial rows", () => {
     }
   });
 
-  test("the second hospital of a fan-out search fails", async () => {
+  test("the second hospital of a fan-out search fails: the first one's rows, and the second is named", async () => {
     const select = recordSource("imaging_hospitals")!.search!.fanOutSelect!;
     const r = readers(({ method, form }) =>
       method === "POST" && form.get(select) === "2" ? FAULT_PAGE : { body: framed(method === "POST" ? grid(row("01.02.2026")) : "", select, ["1", "2"]) },
     );
-    await expect(r.listRecords("imaging_hospitals")).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+    const failed: unknown[] = [];
+    await expect(r.listRecords("imaging_hospitals", { onFailedHospitals: (f) => failed.push(...f) })).resolves.toHaveLength(1);
+    expect(failed).toEqual([{ value: "2", name: "בית חולים 2" }]);
   });
 
   test("a fault for a wide range is halved until it answers; a fault for every range is an error", async () => {

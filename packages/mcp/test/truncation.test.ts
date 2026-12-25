@@ -37,3 +37,23 @@ describe.each<[string, () => Promise<object>]>([
     expect(Object.keys(await withClient(fake, () => call()))).toEqual(["data", "guidance"]);
   });
 });
+
+test("list_records names the hospitals that could not be read, beside a cut's advice", async () => {
+  const fake = {
+    listRecords: async (_source: string, options: Options & { onFailedHospitals?: (f: Array<{ value: string; name: string }>) => void }) => {
+      options.onTruncated?.({});
+      options.onFailedHospitals?.([{ value: "2", name: "Example Hospital B" }]);
+      return [];
+    },
+  } as unknown as ClalitClient;
+  const answer = await withClient(fake, () => listRecordsTool({ source: "hospital_labs" }));
+  expect(answer).toMatchObject({
+    truncated: true,
+    advice: expect.stringContaining("Not the whole history"),
+    incomplete: true,
+    failedHospitals: ["Example Hospital B"],
+    failedHospitalsAdvice: expect.stringContaining("does not mean there are no records"),
+    data: [],
+  });
+  expect(Object.keys(answer).indexOf("incomplete")).toBeLessThan(Object.keys(answer).indexOf("data"));
+});
