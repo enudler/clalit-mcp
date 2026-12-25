@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Truncation } from "@clalit/core";
 
-const state = vi.hoisted(() => ({ cut: undefined as Truncation | undefined }));
+const state = vi.hoisted(() => ({ cut: undefined as Truncation | undefined, failed: undefined as Array<{ value: string; name: string }> | undefined, error: undefined as Error | undefined }));
 
 vi.mock("../src/store.js", () => ({ loadSession: async () => ({}), clearSession: async () => {} }));
 vi.mock("@clalit/core", async (original) => {
@@ -15,7 +15,11 @@ vi.mock("@clalit/core", async (original) => {
       asMember: async (_member: string | undefined, fn: () => unknown) => fn(),
       listLabs: list,
       listPrescriptions: list,
-      listRecords: (_source: string, options: Parameters<typeof list>[0]) => list(options),
+      listRecords: (_source: string, options: Parameters<typeof list>[0] & { onFailedHospitals?: (f: unknown) => void }) => {
+        if (state.error) throw state.error;
+        if (state.failed) options.onFailedHospitals?.(state.failed);
+        return list(options);
+      },
     }),
   };
 });
@@ -33,6 +37,27 @@ async function run(args: string[]) {
 
 afterEach(() => {
   state.cut = undefined;
+  state.failed = undefined;
+  state.error = undefined;
+});
+
+describe("records with hospitals that could not be read", () => {
+  const args = ["records", "--source", "hospital_labs"];
+
+  test("--json and text both name them, also with no rows, and exit 0", async () => {
+    state.failed = [{ value: "2", name: "Example Hospital B" }];
+    const json = await run([...args, "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({ incomplete: true, failedHospitals: ["Example Hospital B"], data: [] });
+    const text = await run(args);
+    expect(text).toMatchObject({ code: 0, stdout: "" });
+    expect(text.stderr).toContain("Example Hospital B");
+  });
+
+  test("every hospital failing is still an error", async () => {
+    state.error = new Error("Clalit answered with a temporary fault.");
+    expect((await run(args)).code).toBe(1);
+  });
 });
 
 describe.each([[["labs"]], [["prescriptions"]], [["records", "--source", "diagnoses"]]])("%s", (args) => {

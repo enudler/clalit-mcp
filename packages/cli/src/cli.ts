@@ -12,6 +12,8 @@ import {
   exportName,
   ReauthenticationRequired,
   truncationFields,
+  failedHospitalFields,
+  type FailedHospital,
   cutNote,
   listKind,
   type Truncation,
@@ -336,11 +338,13 @@ export async function runCli(args: string[]): Promise<number> {
       if (!client) return 3;
       try {
         let cut: Truncation | undefined;
-        const data = await client.listRecords(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onTruncated: (c) => { cut = c; } });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), data }, null, 2));
+        let failed: FailedHospital[] | undefined;
+        const data = await client.listRecords(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), data }, null, 2));
         else {
           for (const row of data) console.log([...row.cells, row.refToken ?? ""].join("\t"));
           if (cut) console.error(truncationFields(cut).advice);
+          if (failed) console.error(failedHospitalFields(failed).failedHospitalsAdvice);
         }
         return 0;
       } catch (err) {
