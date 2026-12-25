@@ -128,6 +128,11 @@ describe.each(PER_HOSPITAL)("%s", (id) => {
     expect(p.searches.map((s) => s.hospital)).toEqual(["1", "2"]);
   });
 
+  test("the same row from two hospitals is two records", async () => {
+    const { rows } = await portal(id, ["1", "2"], () => ["same"]).list();
+    expect(rows.map((r) => r.context?.value)).toEqual(["1", "2"]);
+  });
+
   test("onPage still gets the rows with their hospital", async () => {
     const pages: RecordRow[] = [];
     await portal(id, ["1", "2"], (s) => (s.hospital === "2" ? "fault" : ["a"])).list({ onPage: async (r) => void pages.push(...r) });
@@ -223,5 +228,40 @@ describe("rows read before a hospital failed are kept, and it is reported", () =
     const { failed, cuts } = await p.list();
     expect(failed).toEqual([[hospital("2")]]);
     expect(cuts).toBe(1);
+  });
+});
+
+describe("a portal that is down is not asked for every hospital", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => String(i + 1));
+
+  // The menu's GET, then a GET and a POST per search: hospital_labs probes once per hospital.
+  test.each([
+    ["hospital_labs", 1 + 3 * 4],
+    ["hospital_visits", 1 + 3 * 2],
+    ["imaging_hospitals", 1 + 3 * 2],
+  ] as const)("%s stops after the first three hospitals fail", async (id, requests) => {
+    const p = portal(id, ten, () => "fault");
+    await expect(p.list()).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+    expect(p.requests).toHaveLength(requests);
+    expect([...new Set(p.searches.map((s) => s.hospital))]).toEqual(["1", "2", "3"]);
+  });
+
+  test.each([
+    ["the first hospital answered with nothing", ["1"]],
+    ["the third hospital answered", ["3"]],
+  ])("goes on when %s", async (_name, good) => {
+    const p = portal("hospital_labs", ten, (s) => (good.includes(s.hospital) ? [] : "fault"));
+    const { failed } = await p.list();
+    expect(failed[0]).toHaveLength(9);
+    expect(new Set(p.searches.map((s) => s.hospital)).size).toBe(10);
+  });
+
+  test("goes on when a failed hospital had answered a page", async () => {
+    const p = portal("hospital_labs", ten, (s) => {
+      if (s.hospital === "1") return s.page === 1 ? { rows: ["first"], next: 2 } : "fault";
+      return s.hospital === "10" ? ["last"] : "fault";
+    });
+    const { rows } = await p.list();
+    expect(names(rows)).toEqual(["first", "last"]);
   });
 });

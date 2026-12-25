@@ -502,7 +502,8 @@ export class ClalitReaders {
    * grids are. Rows are kept as shown; refs only for rows the portal gives a
    * PDF action to. A hospital whose search ends in the portal's temporary fault
    * does not hide the others: its rows read so far are kept and
-   * `onFailedHospitals` is told. When every hospital fails, that is an error.
+   * `onFailedHospitals` is told. When every hospital fails, that is an error,
+   * and so is the first three failing before any has answered: the rest are not asked.
    */
   async listRecords(sourceId: string, options: ListRecordsOptions = {}): Promise<RecordRow[]> {
     this.transport.assertNotIdleExpired();
@@ -546,6 +547,7 @@ export class ClalitReaders {
     const seen = new Set<string>();
     const failed: FailedHospital[] = [];
     let lastFault: unknown;
+    let answered = false;
     for (const option of fanOut) {
       const fixed = {
         ...search.fields,
@@ -559,6 +561,7 @@ export class ClalitReaders {
       // Every page as it arrives: what is left of this hospital if a later request fails.
       const arrived: RecordRow[] = [];
       const onPage = async (pageRows: RecordRow[]) => {
+        answered = true;
         arrived.push(...pageRows);
         await options.onPage?.(pageRows.map(decorate));
       };
@@ -584,12 +587,15 @@ export class ClalitReaders {
         rows = await splitting(searchOnce, from, to);
       } catch (e) {
         if (!option || !isPortalFault(e)) throw e;
+        // Every hospital so far has failed: do not ask a portal that is down for all the others.
+        if (!answered && failed.length + 1 >= HOSPITAL_FAULTS_BEFORE_GIVING_UP) throw e;
         failed.push({ value: option[0], name: option[1] });
         lastFault = e;
         rows = arrived;
       }
       for (const row of rows) {
-        const key = JSON.stringify([row.cells, row.ref?.actionUrl ?? ""]);
+        // The hospital is part of the key: the same row from two hospitals is two records.
+        const key = JSON.stringify([option?.[0] ?? "", row.cells, row.ref?.actionUrl ?? ""]);
         if (seen.has(key)) continue;
         seen.add(key);
         collected.push(decorate(row));
@@ -833,6 +839,9 @@ async function searchSplittingRows(
   const newer = await searchSplittingRows(searchOnce, formatPortalDate(mid + day), to);
   return [...newer, ...older];
 }
+
+/** When this many hospitals fault before any has answered, the portal is taken to be down. */
+const HOSPITAL_FAULTS_BEFORE_GIVING_UP = 3;
 
 const DAY_MS = 86_400_000;
 /** A range shorter than this is not split further on a fault. */
