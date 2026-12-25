@@ -40,6 +40,9 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
     - Confirmed on the live portal (2026-12-25, counts only): the menu has 14 hospitals. One faults for the whole range, for the last three years and for the last 60 days, so the probe gives up on it after 4 requests. The other 13 answered.
     - When the first 3 hospitals in the menu all fault and none has answered, the read stops with `PORTAL_TEMPORARY_FAULT` and the others are not asked.
 
+12. Hospital lab result by date. `hospital-lab-result --hospital VALUE --date dd.MM.yyyy` searches with from = to = that day.
+    - Not checked on the live portal: that the hospital labs search answers a single-day range.
+
 ## Blockers to expect
 
 | Symptom | Meaning |

@@ -51,7 +51,7 @@ Upstream pages:
 
 ### Documents
 
-Pages sharing the portal's DownloadPdfBtnBinder flow: each grid row carries `data-actionurl` (a DoesPdfExists-style API call that also selects the document server-side), then `<page>PDF.ashx?show=true` streams the selected PDF. The grids show only their first page (10 rows), so a date-range search that fills a page is split in two until every half fits.
+Pages sharing the portal's DownloadPdfBtnBinder flow: each grid row carries `data-actionurl` (a DoesPdfExists-style API call that also selects the document server-side), then `<page>PDF.ashx?show=true` streams the selected PDF. The grids show only their first page (10 rows), so a date-range search that fills a page is split in two until every half fits, down to one day. A single day that still fills it, or a full Form 17 page, is reported as possibly holding more (`fullPage`). The existence check's `false`, `0` or `null` means no document; an empty answer is accepted. In the per-hospital search, a hospital that fails does not hide the others, by the rules under Records.
 
 - Visit summaries: `GET/POST /OnlineWeb/Services/VisitSummaries/VisitSummaries.aspx` → `VisitSummariesPDF.ashx?show=true`
 - Hospital summaries: `GET/POST /OnlineWeb/Services/SummaryLetter/SummaryLetter.aspx` (one search per hospital in the dropdown) → `SummaryLetterPDF.ashx?show=true`
@@ -60,7 +60,7 @@ Pages sharing the portal's DownloadPdfBtnBinder flow: each grid row carries `dat
 
 ### Records
 
-One grid per page, all in Clalit Online's grid markup (`table.ClalitGridTable`, `th` headers, `tr.ClalitGridRow` / `ClalitGridAltRow`; the hidden `DescBlockRow` rows are skipped). Rows are kept as shown, keyed by the Hebrew headers. Pages with a date-range search get `txtFromDate` / `txtToDate` + the page's "show" link button (`__EVENTTARGET`); per-hospital pages are searched once per dropdown option; a pager (`PagerLink-N`) is walked, and a full page without one is split by date as the document grids are. A walked search that faults is split by date; for one hospital's search, the last 60 days are asked first, and a fault there gives that hospital up. A hospital that fails does not hide the others: the answer is marked `incomplete` and names it in `failedHospitals`; but when the first 3 in the menu fail before any has answered, the read stops with the fault. Observed with `tools/sitemap.mts` (Oct 2026):
+One grid per page, all in Clalit Online's grid markup (`table.ClalitGridTable`, `th` headers, `tr.ClalitGridRow` / `ClalitGridAltRow`; the hidden `DescBlockRow` rows are skipped). Rows are kept as shown, keyed by the Hebrew headers. Pages with a date-range search get `txtFromDate` / `txtToDate` + the page's "show" link button (`__EVENTTARGET`); per-hospital pages are searched once per dropdown option; a pager (`PagerLink-N`) is walked, and a full page without one is split by date as the document grids are, and one that cannot be split is reported the same way. A walked search that faults is split by date; for one hospital's search, the last 60 days are asked first, and a fault there gives that hospital up. A hospital that fails does not hide the others: the answer is marked `incomplete` and names it in `failedHospitals`; but when the first 3 in the menu fail before any has answered, the read stops with the fault. Observed with `tools/sitemap.mts` (Oct 2026):
 
 - Diagnoses: `GET /OnlineWeb/Services/Diagnosis/Diagnosis.aspx` (grid `gvDiagnosis`)
 - Sensitivities: `GET /OnlineWeb/Services/Sensitivities/Sensitivities.aspx` (grid `gvSensitivities`)

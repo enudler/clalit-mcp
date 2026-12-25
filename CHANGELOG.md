@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- **A hospital lab result by date is never picked at random**: `get_hospital_lab_result` / `hospital-lab-result` with a hospital and a date but no test number used to open the first test of that day. When the day has several, it now fails with `SEVERAL_TESTS` and lists their numbers and sections; only that day is searched. With `testNumber` / `--test`, or a bare link, nothing changes.
+- **A document the portal says does not exist is not downloaded**: `get_document` now reads the existence check's answer, as `get_record_document` already did: `false`, `0` or `null` is `NO_DOCUMENT`. It could return the document selected before.
+- **One failing hospital no longer hides the other hospital summaries**: `list_documents` / `documents` answer with `incomplete: true`, `failedHospitals` and `failedHospitalsAdvice`, by the same rules as the hospital record lists below, and an export keeps the earlier rows of those hospitals.
+- **A full page that cannot be split says there may be more**: when a single day fills the portal's 10-row page (documents, and record grids without a pager), or form17 does, the answer says `truncated: true`, `fullPage: true`, `fullDays` (not for form17) and `advice`. An export marks the `list.json` and names it in its README.
 - **One failing hospital no longer hides the others**: `list_records` / `records` for `hospital_labs`, `hospital_visits` and `imaging_hospitals` return the other hospitals' rows when one answers with the portal's temporary fault, with `incomplete: true`, `failedHospitals` and `failedHospitalsAdvice`. An export marks the `list.json`, keeps the rows an earlier run had for those hospitals, and names them in its README, `export-errors.json` and log. If every hospital fails, it is still an error, and when the first 3 in the menu fail before any has answered, the others are not asked. Identical rows from two hospitals are now both kept (they used to collapse into one). A `hospital_labs` search that faults now tries the last 60 days before splitting the range, so a hospital that always fails costs 4 requests.
 
 ## 2026-12-24
