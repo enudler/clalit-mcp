@@ -15,6 +15,11 @@ vi.mock("@clalit/core", async (original) => {
       asMember: async (_member: string | undefined, fn: () => unknown) => fn(),
       listLabs: list,
       listPrescriptions: list,
+      listDocuments: (_source: string, options: Parameters<typeof list>[0] & { onFailedHospitals?: (f: unknown) => void }) => {
+        if (state.error) throw state.error;
+        if (state.failed) options.onFailedHospitals?.(state.failed);
+        return list(options);
+      },
       listRecords: (_source: string, options: Parameters<typeof list>[0] & { onFailedHospitals?: (f: unknown) => void }) => {
         if (state.error) throw state.error;
         if (state.failed) options.onFailedHospitals?.(state.failed);
@@ -55,6 +60,28 @@ describe("records with hospitals that could not be read", () => {
   });
 
   test("every hospital failing is still an error", async () => {
+    state.error = new Error("Clalit answered with a temporary fault.");
+    expect((await run(args)).code).toBe(1);
+  });
+});
+
+describe("documents", () => {
+  const args = ["documents", "--source", "hospital_summaries"];
+
+  test("--json and text say what is missing, and exit 0", async () => {
+    expect(Object.keys(JSON.parse((await run([...args, "--json"])).stdout))).toEqual(["data"]);
+    state.cut = { fullPage: true, fullDays: ["05.03.2019"] };
+    state.failed = [{ value: "2", name: "Example Hospital B" }];
+    const json = await run([...args, "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({ truncated: true, fullPage: true, fullDays: ["05.03.2019"], incomplete: true, failedHospitals: ["Example Hospital B"], data: [] });
+    const text = await run(args);
+    expect(text).toMatchObject({ code: 0, stdout: "" });
+    expect(text.stderr).toContain("May be more");
+    expect(text.stderr).toContain("Example Hospital B");
+  });
+
+  test("every hospital failing is an error", async () => {
     state.error = new Error("Clalit answered with a temporary fault.");
     expect((await run(args)).code).toBe(1);
   });

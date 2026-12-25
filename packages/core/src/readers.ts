@@ -1,4 +1,5 @@
 import {
+  DOCUMENT_PAGE_ROWS,
   LABS_LIST_FIELDS,
   LABS_LIST_MAX_PAGES,
   PATHS,
@@ -72,7 +73,7 @@ import {
   type RecordRow,
 } from "./records/index.js";
 import { assertPdfBytes, filenameFromContentDisposition } from "./labs/document.js";
-import { newestDate, oldestDate, type Truncation } from "./truncation.js";
+import { newestDate, oldestDate, sortedDates, type Truncation } from "./truncation.js";
 import type { ClalitTransport } from "./transport.js";
 import { assertPageStatus, readBytes, readPage, readText } from "./transport.js";
 import {
@@ -95,6 +96,27 @@ export interface ListedLabOrder extends LabOrderListItem {
 
 function cutAt(oldestDateRead: string | undefined): Truncation {
   return oldestDateRead ? { oldestDateRead } : {};
+}
+
+function fullPageCut(days: Set<string>): Truncation {
+  return { fullPage: true, fullDays: sortedDates([...days]) };
+}
+
+/** The portal's "is there a PDF" answer also selects the document; a "no" leaves the previous one selected. */
+async function assertDocumentExists(res: Response): Promise<void> {
+  const body = await res.text();
+  if (res.status === 404 || /^\s*(false|0|null)\s*$/i.test(body)) throw new UpstreamError("NO_DOCUMENT", res.status);
+  if (!res.ok) throw new UpstreamError("DOCUMENT_CHECK_FAILED", res.status);
+}
+
+/** Every test of a date that has several: the caller has to say which one it means. */
+function severalTests(date: string, rows: RecordRow[]): ParseError {
+  const tests = rows.map((r) => `${r.fields["מספר הבדיקה"] || "no test number"} (${r.fields["תחום המעבדה"] ?? ""})`);
+  const unnumbered = rows.some((r) => !r.fields["מספר הבדיקה"]) ? " A test without a number cannot be asked for alone; `export` reads every result." : "";
+  return new ParseError(
+    "SEVERAL_TESTS",
+    `Several tests on ${date} at this hospital: ${tests.join(", ")}. Ask again with one test number (testNumber, or --test on the command line).${unnumbered}`,
+  );
 }
 
 function detailUrl(ref: LabDetailRef): string {
@@ -413,6 +435,9 @@ export class ClalitReaders {
   /**
    * listDocuments — GET a document source's page, POST its date-range search
    * (once per dropdown option for fan-out sources), parse data-actionurl rows.
+   * A hospital whose search ends in the portal's temporary fault does not hide
+   * the others, by the same rules as `listRecords`. `onTruncated` is told when a
+   * full page could not be split, so more rows may be hidden.
    */
   async listDocuments(sourceId: string, options: ListDocumentsOptions = {}): Promise<DocumentListItem[]> {
     this.transport.assertNotIdleExpired();
@@ -422,7 +447,11 @@ export class ClalitReaders {
     const listUrl = PORTAL_ORIGIN + source.path;
     const page = await readPage(await this.transport.request(listUrl));
     const search = source.search;
-    if (!search) return parseDocumentsListHtml(page, source.id);
+    if (!search) {
+      const rows = parseDocumentsListHtml(page, source.id);
+      if (rows.length >= DOCUMENT_PAGE_ROWS) options.onTruncated?.({ fullPage: true });
+      return rows;
+    }
 
     const fanOut = search.fanOutSelect ? hospitalOptions(page, search.fanOutSelect) : [undefined];
     const from = options.fromDate ?? search.minDate;
@@ -430,7 +459,13 @@ export class ClalitReaders {
 
     const collected: DocumentListItem[] = [];
     const seen = new Set<string>();
+    const fullDays = new Set<string>();
+    const failed: FailedHospital[] = [];
+    let lastFault: unknown;
+    let answered = false;
     for (const option of fanOut) {
+      // Every answered search as it arrives: what is left of this hospital if a later request fails.
+      const arrived: DocumentListItem[] = [];
       const searchOnce = async (rangeFrom: string, rangeTo: string): Promise<DocumentListItem[]> => {
         const fields = { ...search.fields, [search.fromField]: rangeFrom, [search.toField]: rangeTo };
         const html = await readPage(await this.transport.request(listUrl));
@@ -446,15 +481,34 @@ export class ClalitReaders {
             "",
           ),
         });
-        return parseDocumentsListHtml(await readPage(response), source.id);
+        const rows = parseDocumentsListHtml(await readPage(response), source.id);
+        answered = true;
+        arrived.push(...rows);
+        return rows;
       };
-      for (const item of await searchSplitting(searchOnce, from, to)) {
+      let rows: DocumentListItem[];
+      try {
+        rows = await searchSplitting(searchOnce, from, to, (day) => fullDays.add(day));
+      } catch (e) {
+        if (!option || !isPortalFault(e)) throw e;
+        // Every hospital so far has failed: do not ask a portal that is down for all the others.
+        if (!answered && failed.length + 1 >= HOSPITAL_FAULTS_BEFORE_GIVING_UP) throw e;
+        failed.push({ value: option[0], name: option[1] });
+        lastFault = e;
+        rows = arrived;
+      }
+      for (const item of rows) {
         if (seen.has(item.refToken)) continue;
         seen.add(item.refToken);
         // The hospital is the search, not a grid column; keep it with the row.
         collected.push(option ? { ...item, details: [option[1], ...item.details] } : item);
       }
     }
+    if (failed.length) {
+      if (failed.length === fanOut.length) throw lastFault;
+      options.onFailedHospitals?.(failed);
+    }
+    if (fullDays.size) options.onTruncated?.(fullPageCut(fullDays));
     return collected;
   }
 
@@ -475,9 +529,7 @@ export class ClalitReaders {
         ? { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: ref.actionData }
         : {}),
     });
-    await exists.arrayBuffer();
-    if (exists.status === 404) throw new UpstreamError("NO_DOCUMENT", 404);
-    if (!exists.ok) throw new UpstreamError("DOCUMENT_CHECK_FAILED", exists.status);
+    await assertDocumentExists(exists);
 
     const sep = source.pdfPath.includes("?") ? "&" : "?";
     const pdf = await this.transport.request(`${PORTAL_ORIGIN}${source.pdfPath}${sep}v=${Date.now()}`, {
@@ -504,6 +556,7 @@ export class ClalitReaders {
    * does not hide the others: its rows read so far are kept and
    * `onFailedHospitals` is told. When every hospital fails, that is an error,
    * and so is the first three failing before any has answered: the rest are not asked.
+   * `onTruncated` is told when pages were left unread, or a full page could not be split.
    */
   async listRecords(sourceId: string, options: ListRecordsOptions = {}): Promise<RecordRow[]> {
     this.transport.assertNotIdleExpired();
@@ -527,12 +580,15 @@ export class ClalitReaders {
     // One entry per pager walk that stopped at the limit: its oldest date.
     const cuts: Array<string | undefined> = [];
     const onCut = (oldest: string | undefined) => void cuts.push(oldest);
+    // Days whose search filled a page that has no pager: paged and split sources are exclusive.
+    const fullDays = new Set<string>();
     /**
      * Each cut search is complete only from its own oldest date on, so the newest of those holds for all of them;
      * a cut search without a readable date leaves no date to name.
      */
     const reportCuts = () => {
       if (cuts.length) options.onTruncated?.(cutAt(cuts.includes(undefined) ? undefined : newestDate(cuts)));
+      if (fullDays.size) options.onTruncated?.(fullPageCut(fullDays));
     };
     if (!search) {
       const rows = await this.#walkRecordPager(url, source, page, {}, parse, onCut, options.onPage);
@@ -584,7 +640,7 @@ export class ClalitReaders {
       const splitting = !source.pagerLinkPrefix ? searchSplittingRows : option ? searchHospitalOnFault : searchSplittingOnFault;
       let rows: RecordRow[];
       try {
-        rows = await splitting(searchOnce, from, to);
+        rows = await splitting(searchOnce, from, to, (day) => fullDays.add(day));
       } catch (e) {
         if (!option || !isPortalFault(e)) throw e;
         // Every hospital so far has failed: do not ask a portal that is down for all the others.
@@ -699,6 +755,8 @@ export class ClalitReaders {
    * it apart (the test number, or its date and section), the hospital's
    * search is replayed, the pager walked until the row is found, and that
    * fresh link followed — as a person would: pick the hospital, show, open.
+   * By date alone, only that day is searched and every page of it is read: when
+   * it holds several tests none is picked (SEVERAL_TESTS).
    * With a bare link and no row to match, the link is tried as is.
    */
   async getHospitalLabResult(
@@ -709,46 +767,49 @@ export class ClalitReaders {
     const search = source.search!;
     let link = row.link;
     if (row.context?.select && (row.testNumber || row.date)) {
+      const byDate = row.testNumber ? undefined : row.date;
+      if (byDate) assertPortalDates({ fromDate: byDate });
       const listUrl = PORTAL_ORIGIN + source.path;
-      const page = await readPage(await this.transport.request(listUrl));
       const fields = {
         ...search.fields,
         [row.context.select]: row.context.value,
-        [search.fromField]: search.minDate,
-        [search.toField]: todayPortalDate(),
+        [search.fromField]: byDate ?? search.minDate,
+        [search.toField]: byDate ?? todayPortalDate(),
       };
-      const state = listFormState(page);
-      let html = await readPage(
-        await this.transport.request(listUrl, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: buildPostBackBody({ ...state, hidden: omitFamilySliderFields(state.hidden) }, fields, search.submit, ""),
-        }),
-      );
       const matches = (r: RecordRow) =>
-        (row.testNumber && Object.values(r.fields).includes(row.testNumber)) ||
-        (!row.testNumber && row.date && r.date === row.date && (!row.section || Object.values(r.fields).includes(row.section)));
-      let found = parseRecordGridHtml(html, source.id).find(matches);
+        row.testNumber
+          ? Object.values(r.fields).includes(row.testNumber)
+          : r.date === byDate && (!row.section || Object.values(r.fields).includes(row.section));
+      let rendered = await this.#searchHospitalLabs(listUrl, fields);
+      // Each matching row once, with the first page it was on. A test number takes the first; a date takes all.
+      const found = new Map<string, { row: RecordRow; page: number }>();
       let current = 1;
-      for (let pages = 1; !found && pages < LABS_LIST_MAX_PAGES; pages++) {
-        const next = nextRecordPagerPage(html, source, current);
+      for (let pages = 1; ; pages++) {
+        for (const r of parseRecordGridHtml(rendered, source.id).filter(matches)) {
+          const key = JSON.stringify(r.cells);
+          if (!found.has(key)) found.set(key, { row: r, page: current });
+        }
+        if ((!byDate && found.size) || pages >= LABS_LIST_MAX_PAGES) break;
+        const next = nextRecordPagerPage(rendered, source, current);
         if (next === undefined) break;
-        const st = listFormState(html);
-        html = await readPage(
-          await this.transport.request(listUrl, {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: buildPostBackBody({ ...st, hidden: omitFamilySliderFields(st.hidden) }, fields, `${source.pagerLinkPrefix}${next}`, ""),
-          }),
-        );
+        rendered = await this.#hospitalLabsPage(listUrl, rendered, fields, next);
         current = next;
-        found = parseRecordGridHtml(html, source.id).find(matches);
       }
-      const fresh = found?.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
+      if (byDate && found.size > 1) throw severalTests(byDate, [...found.values()].map((m) => m.row));
+      const [first] = found.values();
+      let match: RecordRow | undefined = first?.row;
+      if (first && first.page !== current) {
+        // Its link died when a later page was rendered: search again and stop at its page.
+        rendered = await this.#searchHospitalLabs(listUrl, fields);
+        for (let page = 2; page <= first.page; page++) rendered = await this.#hospitalLabsPage(listUrl, rendered, fields, page);
+        const key = JSON.stringify(first.row.cells);
+        match = parseRecordGridHtml(rendered, source.id).find((r) => JSON.stringify(r.cells) === key);
+      }
+      const fresh = match?.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
       if (!fresh) throw new UpstreamError("DETAIL_NOT_FOUND", 404);
       link = fresh;
     }
-    if (!link) throw new ParseError("INVALID_REF", "A hospital lab result needs the row's link, or its hospital and test number.");
+    if (!link) throw new ParseError("INVALID_REF", "A hospital lab result needs the row's link, or its hospital and test number or date.");
     const url = new URL(link, PORTAL_ORIGIN);
     if (url.origin !== PORTAL_ORIGIN || !/^\/OnlineWeb\/Services\/HospitalsLabs\/HospitalsLabTestDetails\.aspx$/i.test(url.pathname)) {
       throw new OwnerScopeError("Only a hospital lab result page linked from the member's own list may be read.");
@@ -764,6 +825,30 @@ export class ClalitReaders {
     }
     assertPageStatus(response.status);
     return parseLabDetailHtml(html, { s, d, ls: h });
+  }
+
+  /** The hospital labs list after its "show" button: page 1. */
+  async #searchHospitalLabs(listUrl: string, fields: Record<string, string>): Promise<string> {
+    const state = listFormState(await readPage(await this.transport.request(listUrl)));
+    return readPage(
+      await this.transport.request(listUrl, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: buildPostBackBody({ ...state, hidden: omitFamilySliderFields(state.hidden) }, fields, recordSource("hospital_labs")!.search!.submit, ""),
+      }),
+    );
+  }
+
+  /** Page `page` of the hospital labs list, from the pager of the page before it. */
+  async #hospitalLabsPage(listUrl: string, html: string, fields: Record<string, string>, page: number): Promise<string> {
+    const state = listFormState(html);
+    return readPage(
+      await this.transport.request(listUrl, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: buildPostBackBody({ ...state, hidden: omitFamilySliderFields(state.hidden) }, fields, `${recordSource("hospital_labs")!.pagerLinkPrefix}${page}`, ""),
+      }),
+    );
   }
 
   /**
@@ -782,9 +867,7 @@ export class ClalitReaders {
         ? { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: ref.actionData }
         : {}),
     });
-    const peek = await exists.text();
-    if (exists.status === 404 || /^\s*(false|0|null)\s*$/i.test(peek)) throw new UpstreamError("NO_DOCUMENT", exists.status);
-    if (!exists.ok) throw new UpstreamError("DOCUMENT_CHECK_FAILED", exists.status);
+    await assertDocumentExists(exists);
     const sep = source.pdfPath.includes("?") ? "&" : "?";
     const pdf = await this.transport.request(`${PORTAL_ORIGIN}${source.pdfPath}${sep}v=${Date.now()}`, {
       allowLoginHtml: true,
@@ -803,23 +886,27 @@ export class ClalitReaders {
 /**
  * The document grids show only their first page (10 rows, newest first) and
  * the pager is not walked, so a search that fills a page is split in two
- * halves until every half fits. Splitting stops at one day.
+ * halves until every half fits. Splitting stops at one day; `onFullDay` is
+ * told of a day that still fills the page.
  */
-export const DOCUMENT_PAGE_ROWS = 10;
-
 async function searchSplitting(
   searchOnce: (from: string, to: string) => Promise<DocumentListItem[]>,
   from: string,
   to: string,
+  onFullDay: (day: string) => void,
 ): Promise<DocumentListItem[]> {
   const rows = await searchOnce(from, to);
   const start = parsePortalDate(from);
   const end = parsePortalDate(to);
-  if (rows.length < DOCUMENT_PAGE_ROWS || start === undefined || end === undefined || end <= start) return rows;
+  if (rows.length < DOCUMENT_PAGE_ROWS || start === undefined || end === undefined) return rows;
+  if (end <= start) {
+    onFullDay(from);
+    return rows;
+  }
   const day = 86_400_000;
   const mid = start + Math.floor((end - start) / day / 2) * day;
-  const older = await searchSplitting(searchOnce, from, formatPortalDate(mid));
-  const newer = await searchSplitting(searchOnce, formatPortalDate(mid + day), to);
+  const older = await searchSplitting(searchOnce, from, formatPortalDate(mid), onFullDay);
+  const newer = await searchSplitting(searchOnce, formatPortalDate(mid + day), to, onFullDay);
   return [...newer, ...older];
 }
 
@@ -828,15 +915,20 @@ async function searchSplittingRows(
   searchOnce: (from: string, to: string) => Promise<RecordRow[]>,
   from: string,
   to: string,
+  onFullDay: (day: string) => void,
 ): Promise<RecordRow[]> {
   const rows = await searchOnce(from, to);
   const start = parsePortalDate(from);
   const end = parsePortalDate(to);
-  if (rows.length < DOCUMENT_PAGE_ROWS || start === undefined || end === undefined || end <= start) return rows;
+  if (rows.length < DOCUMENT_PAGE_ROWS || start === undefined || end === undefined) return rows;
+  if (end <= start) {
+    onFullDay(from);
+    return rows;
+  }
   const day = 86_400_000;
   const mid = start + Math.floor((end - start) / day / 2) * day;
-  const older = await searchSplittingRows(searchOnce, from, formatPortalDate(mid));
-  const newer = await searchSplittingRows(searchOnce, formatPortalDate(mid + day), to);
+  const older = await searchSplittingRows(searchOnce, from, formatPortalDate(mid), onFullDay);
+  const newer = await searchSplittingRows(searchOnce, formatPortalDate(mid + day), to, onFullDay);
   return [...newer, ...older];
 }
 

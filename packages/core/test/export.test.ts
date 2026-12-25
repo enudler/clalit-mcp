@@ -468,3 +468,81 @@ describe("exportAll with hospitals that could not be read", () => {
     expect(report.incomplete).toEqual([{ where: REL, failedHospitals: ["בית חולים 2"] }]);
   });
 });
+
+describe("exportAll with document lists that are not complete", () => {
+  const REL = "documents/hospital_summaries/list.json";
+  const doc = (hospital: string, id: number) => {
+    const ref = { source: "hospital_summaries", actionUrl: `/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=${id}` };
+    return { source: "hospital_summaries", date: "03.05.2024", details: [`בית חולים ${hospital}`, "סיכום"], ref, refToken: encodeDocumentRef(ref) };
+  };
+  const saved = (...docs: ReturnType<typeof doc>[]) => docs.map(({ refToken: _token, ...row }) => row);
+  /** The fixture client, with hospital summaries answering these rows and, when given, a failed hospital "2". */
+  function summaries(rows: ReturnType<typeof doc>[], failed: boolean): ExportClient {
+    const { client } = fakeClient();
+    return {
+      ...client,
+      listDocuments: async (id, options) => {
+        if (id !== "hospital_summaries") return client.listDocuments(id, options);
+        if (failed) options?.onFailedHospitals?.([{ value: "2", name: "בית חולים 2" }]);
+        return rows;
+      },
+    };
+  }
+
+  test("marks the list and names the hospital in the report, README and problems", async () => {
+    const sink = new MemorySink();
+    const report = await exportAll(summaries([doc("1", 1)], true), sink, clock);
+    expect(sink.json(REL)).toMatchObject({ incomplete: true, failedHospitals: ["בית חולים 2"] });
+    expect(report.incomplete).toEqual([{ where: REL, failedHospitals: ["בית חולים 2"] }]);
+    expect(sink.json("export-errors.json")).toMatchObject([{ where: REL }]);
+    expect(sink.files.get("README.md")).toContain(`- \`${REL}\`: these hospitals could not be read in full: בית חולים 2.`);
+  });
+
+  test("a rerun keeps the failed hospital's earlier rows, once each", async () => {
+    const sink = new MemorySink();
+    await exportAll(summaries([doc("1", 1), doc("2", 2), doc("2", 3)], false), sink, clock);
+    await exportAll(summaries([doc("1", 4), doc("2", 3)], true), sink, clock);
+    expect(sink.json(REL).data).toEqual(saved(doc("1", 4), doc("2", 3), doc("2", 2)));
+  });
+
+  test("a rerun with no rows keeps the previous list with the marks", async () => {
+    const sink = new MemorySink();
+    await exportAll(summaries([doc("1", 1), doc("2", 2)], false), sink, clock);
+    const earlier = sink.json(REL);
+    const report = await exportAll(summaries([], true), sink, clock);
+    expect(sink.json(REL)).toEqual({ ...earlier, incomplete: true, failedHospitals: ["בית חולים 2"] });
+    expect(report.incomplete).toHaveLength(1);
+  });
+
+  test("a full page is marked and explained, with no command to run; no document is not a problem", async () => {
+    const { client } = fakeClient();
+    const sink = new MemorySink();
+    const log: string[] = [];
+    const report = await exportAll(
+      {
+        ...client,
+        listDocuments: (id, options) => {
+          if (id === "visit_summaries") options?.onTruncated?.({ fullPage: true, fullDays: ["03.05.2024"] });
+          if (id === "form17") options?.onTruncated?.({ fullPage: true });
+          return client.listDocuments(id, options);
+        },
+        getDocument: () => Promise.reject(new UpstreamError("NO_DOCUMENT", 200)),
+      },
+      sink,
+      { ...clock, log: (l) => log.push(l) },
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.truncated).toEqual([
+      { where: "documents/visit_summaries/list.json", fullPage: true, fullDays: ["03.05.2024"] },
+      { where: "documents/form17/list.json", fullPage: true },
+    ]);
+    expect(sink.json("documents/visit_summaries/list.json")).toMatchObject({ truncated: true, fullPage: true, fullDays: ["03.05.2024"] });
+    expect(log).toContain("  not complete: may be more: a full page of 10 rows on 03.05.2024");
+    const readme = sink.files.get("README.md") as string;
+    expect(readme).toContain("- `documents/visit_summaries/list.json`: may be more: a full page of 10 rows on 03.05.2024.");
+    expect(readme).toContain("- `documents/form17/list.json`: may be more: a full page of 10 rows.");
+    expect(readme).toContain("Check Clalit Online.");
+    expect(readme).not.toContain("page limit");
+    expect(readme).not.toContain("packages/cli/src/main.ts");
+  });
+});

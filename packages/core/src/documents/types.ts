@@ -1,3 +1,6 @@
+import type { FailedHospital } from "../records/types.js";
+import type { Truncation } from "../truncation.js";
+
 /**
  * Portal pages that list PDF documents behind the shared
  * DownloadPdfBtnBinder flow: each grid row carries `data-actionurl` (a
@@ -59,6 +62,10 @@ export interface ListDocumentsOptions {
   fromDate?: string;
   /** Inclusive to-date (`dd.MM.yyyy`). Defaults to today. */
   toDate?: string;
+  /** Told when a full page could not be split, so more rows may be hidden. */
+  onTruncated?: (cut: Truncation) => void;
+  /** Told which hospitals could not be read in full; the others' rows are returned. */
+  onFailedHospitals?: (failed: FailedHospital[]) => void;
 }
 
 export interface ClalitDocument {

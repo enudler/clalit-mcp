@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ClalitClient, Truncation } from "@clalit/core";
-import { listLabsTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
+import { listLabsTool, listDocumentsTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
 
 interface Options {
   onTruncated?: (cut: Truncation) => void;
@@ -56,4 +56,22 @@ test("list_records names the hospitals that could not be read, beside a cut's ad
     data: [],
   });
   expect(Object.keys(answer).indexOf("incomplete")).toBeLessThan(Object.keys(answer).indexOf("data"));
+});
+
+test("list_documents says a page was full and which hospitals could not be read, and neither when complete", async () => {
+  let complete = false;
+  const fake = {
+    listDocuments: async (_source: string, options: Options & { onFailedHospitals?: (f: Array<{ value: string; name: string }>) => void }) => {
+      if (complete) return [];
+      options.onTruncated?.({ fullPage: true, fullDays: ["05.03.2019"] });
+      options.onFailedHospitals?.([{ value: "2", name: "Example Hospital B" }]);
+      return [];
+    },
+  } as unknown as ClalitClient;
+  const call = () => withClient(fake, () => listDocumentsTool({ source: "hospital_summaries" }));
+  const answer = await call();
+  expect(answer).toMatchObject({ truncated: true, fullPage: true, fullDays: ["05.03.2019"], incomplete: true, failedHospitals: ["Example Hospital B"], data: [] });
+  expect(Object.keys(answer).indexOf("incomplete")).toBeLessThan(Object.keys(answer).indexOf("data"));
+  complete = true;
+  expect(Object.keys(await call())).toEqual(["data", "guidance"]);
 });
