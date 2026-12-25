@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25
+
+- **One failing hospital no longer hides the others**: `list_records` / `records` for `hospital_labs`, `hospital_visits` and `imaging_hospitals` return the other hospitals' rows when one answers with the portal's temporary fault, with `incomplete: true`, `failedHospitals` and `failedHospitalsAdvice`. An export marks the `list.json`, keeps the rows an earlier run had for those hospitals, and names them in its README, `export-errors.json` and log. If every hospital fails, it is still an error. A `hospital_labs` search that faults now tries the last 60 days before splitting the range, so a hospital that always fails costs 4 requests.
+
 ## 2026-12-24
 
 - **A long history that was cut says so**: labs, prescriptions and paged records still stop after 40 pages per search, but when the portal has more, `list_labs`, `list_prescriptions` and `list_records` (and `labs` / `prescriptions` / `records --json`) answer `truncated: true` with `oldestDateRead` and `advice`; `data` is the same list, and a complete answer is unchanged. Without `--json` the CLI prints the advice to stderr. An export marks the `list.json` and names it in its README.

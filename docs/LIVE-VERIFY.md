@@ -36,6 +36,9 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
     - Not confirmed: the same for prescriptions (too few rows to tell). Their `oldestDateRead` is only the oldest medicine start date seen, not how far back the read reached, so the advice does not offer it as `toDate`: it says to ask again in narrower date ranges that overlap and drop repeats by `prescriptionNo`.
     - Not checked: the row order and `toDate` filtering of paged records and referrals, and next-page detection at page 40.
 
+11. One failing hospital (`incomplete: true`, `failedHospitals`). `records --source hospital_labs --json` should return the other hospitals' rows and name the one that fails.
+    - Not confirmed: that the failing hospital (menu value 169 when reported) also faults for the last 60 days. If it answers that probe, the range is split further and costs more than 4 requests.
+
 ## Blockers to expect
 
 | Symptom | Meaning |
