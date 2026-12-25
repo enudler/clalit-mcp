@@ -29,14 +29,15 @@ export interface LabAnalyte {
   name: string;
   /** The result as the page shows it: "113 %", "0.91", "Negative", "0.52 Negative", "FEW". */
   result: string;
-  /** The leading number of `result`, when it has one. */
+  /** The leading number of `result`, when it has one; absent when it is ambiguous ("1,023" with nothing to say it is thousands). */
   value?: number;
   /** What follows the number when it is a unit: "%", "Sec", "mg/dL", "/HPF". */
   units?: string;
   /** What follows the number when it is a word: "Negative", "Positive". */
   qualifier?: string;
-  /** "min-max" when the page draws a range bar for the test. */
+  /** "min-max", "≤max" or "≥min" from the test's range bar; the page's own texts when they cannot be used. */
   referenceRange?: string;
+  /** Either limit may appear alone; both are absent when the range cannot be used. */
   rangeMin?: number;
   rangeMax?: number;
   /** "L" or "H" when the value is outside the range (as the page's own script decides); absent otherwise. */
