@@ -190,7 +190,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_records",
         description:
-          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`.",
+          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`; when a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals`.",
         inputSchema: {
           type: "object",
           properties: {
