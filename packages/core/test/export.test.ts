@@ -404,3 +404,59 @@ describe("exportAll with lists cut at the page limit", () => {
     expect(sink.files.get("README.md")).toContain(`--member "Ki'd"\``);
   });
 });
+
+describe("exportAll with hospitals that could not be read", () => {
+  const REL = "records/hospital_visits/list.json";
+  const row = (hospital: string, text: string) => ({
+    source: "hospital_visits",
+    fields: { תיאור: text },
+    cells: [`בית חולים ${hospital}`, text],
+    context: { select: "x", value: hospital },
+  });
+  /** The fixture client, with `hospital_visits` answering these rows and, when given, a failed hospital "2". */
+  function visits(rows: ReturnType<typeof row>[], failed: boolean): ExportClient {
+    const { client } = fakeClient();
+    return {
+      ...client,
+      listRecords: async (id, options) => {
+        if (id !== "hospital_visits") return client.listRecords(id, options);
+        if (failed) options?.onFailedHospitals?.([{ value: "2", name: "בית חולים 2" }]);
+        return rows;
+      },
+    };
+  }
+
+  test("marks the list, and names the hospital in the report, README and log", async () => {
+    for (const rows of [[row("1", "a")], []]) {
+      const sink = new MemorySink();
+      const log: string[] = [];
+      const report = await exportAll(visits(rows, true), sink, { ...clock, log: (l) => log.push(l) });
+      expect(sink.json(REL)).toMatchObject({ incomplete: true, failedHospitals: ["בית חולים 2"], data: rows });
+      expect(report.incomplete).toEqual([{ where: REL, failedHospitals: ["בית חולים 2"] }]);
+      expect(report.problems).toMatchObject([{ where: REL, what: expect.stringContaining("בית חולים 2") }]);
+      expect(log).toContain("  not complete: could not read בית חולים 2");
+      const readme = sink.files.get("README.md") as string;
+      expect(readme).toContain("## Lists that are not complete");
+      expect(readme).toContain(`- \`${REL}\`: these hospitals could not be read in full: בית חולים 2.`);
+      expect(readme).not.toContain("every request was answered");
+      expect(readme).not.toContain("page limit");
+    }
+  });
+
+  test("a rerun keeps the failed hospital's earlier rows, once each", async () => {
+    const sink = new MemorySink();
+    await exportAll(visits([row("1", "a"), row("2", "b"), row("2", "c")], false), sink, clock);
+    expect(sink.json(REL)).not.toHaveProperty("incomplete");
+    await exportAll(visits([row("1", "new"), row("2", "c")], true), sink, clock);
+    expect(sink.json(REL).data).toEqual([row("1", "new"), row("2", "c"), row("2", "b")]);
+  });
+
+  test("a rerun with no rows keeps the whole previous list and still names the hospital", async () => {
+    const sink = new MemorySink();
+    await exportAll(visits([row("1", "a"), row("2", "b")], false), sink, clock);
+    const earlier = sink.files.get(REL);
+    const report = await exportAll(visits([], true), sink, clock);
+    expect(sink.files.get(REL)).toBe(earlier);
+    expect(report.incomplete).toEqual([{ where: REL, failedHospitals: ["בית חולים 2"] }]);
+  });
+});

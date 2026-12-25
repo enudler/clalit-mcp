@@ -18,7 +18,7 @@ import { ClalitError, ReauthenticationRequired } from "../errors.js";
 import { DOCUMENT_SOURCES } from "../documents/sources.js";
 import type { ClalitDocument, DocumentListItem } from "../documents/types.js";
 import { ALL_RECORD_SOURCES } from "../records/sources.js";
-import type { RecordDocument, RecordRow } from "../records/types.js";
+import type { FailedHospital, RecordDocument, RecordRow } from "../records/types.js";
 import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
@@ -36,7 +36,7 @@ export interface ExportClient {
   getLabOrder(refOrToken: string): Promise<LabOrderDetail>;
   listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string }): Promise<DocumentListItem[]>;
   getDocument(refOrToken: string): Promise<ClalitDocument>;
-  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void }): Promise<RecordRow[]>;
+  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void }): Promise<RecordRow[]>;
   getRecordDocument(refOrToken: string): Promise<RecordDocument>;
   getHospitalLabResult(row: { link?: string; context?: { select: string; value: string }; testNumber?: string; date?: string; section?: string }): Promise<LabResultDetail>;
 }
@@ -85,12 +85,20 @@ export interface ExportTruncation extends Truncation {
   where: string;
 }
 
+/** A list without all the rows of some hospitals, because their search failed. */
+export interface ExportIncomplete {
+  where: string;
+  failedHospitals: string[];
+}
+
 export interface ExportReport {
   /** Files written or kept, per top folder. */
   folders: Record<string, number>;
   problems: ExportProblem[];
-  /** Lists that are not complete. */
+  /** Lists that are not complete: stopped at the page limit. */
   truncated: ExportTruncation[];
+  /** Lists that are not complete: some hospitals could not be read. Also in `problems`. */
+  incomplete: ExportIncomplete[];
   /** Lab results the portal offers no PDF for: skipped, not failures. */
   withoutDocument: number;
   /** True when the session ended before the export finished; what was collected is kept. */
@@ -153,6 +161,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const folders: Record<string, number> = {};
   const problems: ExportProblem[] = [];
   const truncated: ExportTruncation[] = [];
+  const incomplete: ExportIncomplete[] = [];
   const startedAt = new Date(now()).toISOString();
   const fromDate = options.fromDate ?? DEFAULT_FROM_DATE;
   const toDate = options.toDate ?? israelDate(now()).split("-").reverse().join(".");
@@ -179,6 +188,27 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     truncated.push({ where, ...cut });
     const note = cutNote(cut.oldestDateRead, listKind(where));
     log(`  not complete: stopped at the page limit${note ? `, ${note}` : ""}`);
+  };
+  /** Called also when the previous list was kept: the hospitals were not read either way. */
+  const noteFailed = (where: string, failed: FailedHospital[]) => {
+    if (!failed.length) return;
+    const names = failed.map((h) => h.name);
+    incomplete.push({ where, failedHospitals: names });
+    problem(where, `not complete: could not read these hospitals: ${names.join(", ")}`);
+    log(`  not complete: could not read ${names.join(", ")}`);
+  };
+  /** The rows plus those an earlier run read from the hospitals that failed now: a rerun must not drop them. */
+  const withEarlierRows = async (rel: string, rows: Omit<RecordRow, "refToken">[], failed: FailedHospital[]) => {
+    if (!failed.length || !sink.readJson || !(await sink.exists(rel))) return rows;
+    const previous = (await sink.readJson(rel).catch(() => undefined)) as { data?: unknown } | undefined;
+    if (!Array.isArray(previous?.data)) return rows;
+    const key = (row: Omit<RecordRow, "refToken">) => JSON.stringify([row.cells, row.ref?.actionUrl ?? ""]);
+    const read = new Set(rows.map(key));
+    const values = new Set(failed.map((h) => h.value));
+    const earlier = (previous.data as Array<Omit<RecordRow, "refToken"> | null>).filter(
+      (row): row is Omit<RecordRow, "refToken"> => !!row?.context && values.has(row.context.value) && !read.has(key(row)),
+    );
+    return [...rows, ...earlier];
   };
   const putJson = async (rel: string, value: unknown) => {
     await sink.putJson(rel, value);
@@ -395,8 +425,14 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       try {
         await sleep(pace);
         let cut: Truncation | undefined;
-        rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; } });
-        if (!(await putList(`${folder}/list.json`, rows, wrap("record-list", rows.map(withoutToken), { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marked(cut) })))) continue;
+        let failed: FailedHospital[] = [];
+        rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        const listed = await withEarlierRows(`${folder}/list.json`, rows.map(withoutToken), failed);
+        const marks = { ...marked(cut), ...(failed.length ? { incomplete: true, failedHospitals: failed.map((h) => h.name) } : {}) };
+        // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
+        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks }));
+        noteFailed(`${folder}/list.json`, failed);
+        if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "row" : "rows"}`);
         noteCut(`${folder}/list.json`, cut);
       } catch (e) {
@@ -437,10 +473,10 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   }
 
   await sink.putJson("export-errors.json", problems);
-  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, stopped, fromDate, toDate, documents, withoutDocument }));
+  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, incomplete, stopped, fromDate, toDate, documents, withoutDocument }));
   await sink.putText("CLAUDE.md", "This folder's instructions are in README.md, beside this file:\n\n@README.md\n");
   await sink.putText("AGENTS.md", "Read README.md, beside this file, before anything else, and follow it: it is this folder's\ninstructions — what the export holds, what it lacks and how its records are shaped.\n");
-  return { folders, problems, truncated, stopped, withoutDocument };
+  return { folders, problems, truncated, incomplete, stopped, withoutDocument };
 }
 
 /** The kind of a cut list, for the wording: a prescription list's date is not how far back it was read. */
@@ -466,25 +502,37 @@ function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: s
   return `npx tsx packages/cli/src/main.ts ${command}${who}`;
 }
 
-function incompleteSection(truncated: ExportTruncation[], member: string | undefined): string {
-  if (truncated.length === 0) return "";
+function incompleteSection(truncated: ExportTruncation[], incomplete: ExportIncomplete[], member: string | undefined): string {
+  if (truncated.length === 0 && incomplete.length === 0) return "";
   const lines = truncated.map((t) => {
     const command = `\`${olderRowsCommand(t, member)}\``;
     if (listKind(t.where)) return `- \`${t.where}\`: cut; ${cutNote(t.oldestDateRead, "prescriptions")}. Add \`--from\` and \`--to\` (dd.MM.yyyy) for each range to: ${command}`;
     if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
     return `- \`${t.where}\`: ${cutNote(t.oldestDateRead)}. Older rows: ${command}`;
   });
-  return `
-## Lists that are not complete
-
-Reading stopped at the page limit while the portal had more pages. Do not present these lists as the whole history.
+  const failedLines = incomplete.map(
+    (i) => `- \`${i.where}\`: these hospitals could not be read in full: ${i.failedHospitals.join(", ")}. This is not "no records" there. Rows of theirs, if any, are only part or from an earlier export. Rerun the export later.`,
+  );
+  const cutText = truncated.length
+    ? `Reading stopped at the page limit while the portal had more pages. Do not present these lists as the whole history.
 Run the commands below in the clalit-mcp folder (the client's own, not this export).
 
 ${lines.join("\n")}
-`;
+`
+    : "";
+  const failedText = failedLines.length
+    ? `Clalit answered with a temporary fault for some hospitals. Do not present these lists as complete.
+
+${failedLines.join("\n")}
+`
+    : "";
+  return `
+## Lists that are not complete
+
+${[cutText, failedText].filter(Boolean).join("\n")}`;
 }
 
-function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
+function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
   const has = (f: string) => (r.folders[f] ?? 0) > 0;
   const failedIn = new Set(r.problems.map((p) => p.where.split("/")[0]));
   const missing = ["labs", "prescriptions", "lab-orders", "documents", "records"].filter((f) => !has(f));
@@ -497,7 +545,7 @@ function readme(r: { member: string | undefined; startedAt: string; folders: Rec
 > Anything you open in an AI assistant is sent to its provider and handled under that provider's privacy terms.
 
 Exported ${israelDate(Date.parse(r.startedAt))} by clalit-mcp ${PACKAGE_VERSION}, export layout ${EXPORT_LAYOUT}; everything here is the record of ${r.member ? `the family member ${r.member}` : "the person who signed in"}.
-${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}${incompleteSection(r.truncated, r.member)}
+${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}${incompleteSection(r.truncated, r.incomplete, r.member)}
 ## How to read this export
 
 - Every JSON file is a record as this client parsed it from the portal's page, wrapped with \`source\`, \`kind\`,
@@ -553,7 +601,7 @@ An absence here is not an absence in your history.
 
 ## What this export failed to collect
 
-${r.problems.length ? `A list named here was not read; that does not mean there is nothing on record. A \`list.json\` left from an earlier run is older than this export.
+${r.problems.length ? `A list named here was not read, or not in full; that does not mean there is nothing on record. A \`list.json\` left from an earlier run is older than this export.
 
 ${r.problems.map((p) => `- \`${p.where}\`: ${p.what}`).join("\n")}` : "Nothing: every request was answered."}
 
