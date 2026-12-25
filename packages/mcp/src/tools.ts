@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, type ClalitClient, type ClalitGateway } from "@clalit/core";
+import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, truncationFields, type ClalitClient, type ClalitGateway, type Truncation } from "@clalit/core";
 import { loadSession } from "@clalit/cli/store";
 import { z } from "zod";
 
@@ -92,7 +92,7 @@ async function clientFromSessionFile(): Promise<ClalitClient> {
 }
 
 export const listLabsSchema = z.object({
-  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000."),
   toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
 });
 
@@ -107,7 +107,7 @@ export const documentSchema = refSchema.extend({
 });
 
 export const listPrescriptionsSchema = z.object({
-  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history."),
+  fromDate: z.string().optional().describe("Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000."),
   toDate: z.string().optional().describe("Optional to-date (dd.MM.yyyy). Defaults to today."),
   includeExpired: z
     .boolean()
@@ -134,11 +134,14 @@ export const labOrderRefSchema = z.object({
 
 export async function listLabsTool(args: z.infer<typeof listLabsSchema>) {
   const client = await getClient();
+  let cut: Truncation | undefined;
   const data = await client.listLabs({
     fromDate: args.fromDate,
     toDate: args.toDate,
+    onTruncated: (c) => { cut = c; },
   });
   return {
+    ...truncationFields(cut),
     data: data.map((row) => ({
       date: row.date,
       name: row.name,
@@ -191,12 +194,15 @@ export async function getLabDocumentTool(args: z.infer<typeof documentSchema>) {
 
 export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptionsSchema>) {
   const client = await getClient();
+  let cut: Truncation | undefined;
   const data = await client.listPrescriptions({
     fromDate: args.fromDate,
     toDate: args.toDate,
     includeExpired: args.includeExpired,
+    onTruncated: (c) => { cut = c; },
   });
   return {
+    ...truncationFields(cut, "prescriptions"),
     data: data.map((row) => ({
       prescriptionNo: row.prescriptionNo,
       prescriptionDisplayNo: row.prescriptionDisplayNo,
@@ -335,8 +341,10 @@ export const recordRefSchema = z.object({
 
 export async function listRecordsTool(args: z.infer<typeof listRecordsSchema>) {
   const client = await getClient();
-  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate });
+  let cut: Truncation | undefined;
+  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; } });
   return {
+    ...truncationFields(cut),
     data: data.map((row) => ({
       source: row.source,
       date: row.date,

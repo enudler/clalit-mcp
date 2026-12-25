@@ -76,11 +76,11 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_labs",
         description:
-          "List the member's Clalit laboratory history (LabsTestList.aspx), walking every pager page.",
+          "List the member's Clalit laboratory history (LabsTestList.aspx), walking the pager. Up to 40 pages per search; a cut answer says `truncated: true`.",
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000." },
             toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
           },
         },
@@ -112,11 +112,11 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_prescriptions",
         description:
-          "List the member's prescriptions / מרשמים (PatientPrescriptionsex.aspx).",
+          "List the member's prescriptions / מרשמים (PatientPrescriptionsex.aspx). Up to 40 pages per search; a cut answer says `truncated: true`.",
         inputSchema: {
           type: "object",
           properties: {
-            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000, so the whole history." },
+            fromDate: { type: "string", description: "Optional from-date (dd.MM.yyyy). Defaults to 01.01.2000." },
             toDate: { type: "string", description: "Optional to-date (dd.MM.yyyy). Defaults to today." },
             includeExpired: {
               type: "boolean",
@@ -190,7 +190,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_records",
         description:
-          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys.",
+          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`.",
         inputSchema: {
           type: "object",
           properties: {

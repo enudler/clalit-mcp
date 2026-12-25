@@ -23,19 +23,20 @@ import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
 import type { ListedLab, ListedLabOrder } from "../readers.js";
+import { cutNote, type Truncation } from "../truncation.js";
 import { PACKAGE_VERSION } from "../version.js";
 
 /** What the export reads: the readers' list and detail calls, nothing that writes. */
 export interface ExportClient {
-  listLabs(options?: { fromDate?: string; toDate?: string }): Promise<ListedLab[]>;
+  listLabs(options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void }): Promise<ListedLab[]>;
   getLabResult(refOrToken: string): Promise<LabResultDetail>;
   getLabDocument(refOrToken: string): Promise<LabDocument>;
-  listPrescriptions(options?: { includeExpired?: boolean }): Promise<PrescriptionListItem[]>;
+  listPrescriptions(options?: { includeExpired?: boolean; onTruncated?: (cut: Truncation) => void }): Promise<PrescriptionListItem[]>;
   listLabOrders(): Promise<ListedLabOrder[]>;
   getLabOrder(refOrToken: string): Promise<LabOrderDetail>;
   listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string }): Promise<DocumentListItem[]>;
   getDocument(refOrToken: string): Promise<ClalitDocument>;
-  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void> }): Promise<RecordRow[]>;
+  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void }): Promise<RecordRow[]>;
   getRecordDocument(refOrToken: string): Promise<RecordDocument>;
   getHospitalLabResult(row: { link?: string; context?: { select: string; value: string }; testNumber?: string; date?: string; section?: string }): Promise<LabResultDetail>;
 }
@@ -79,10 +80,17 @@ export interface ExportProblem {
   at: string;
 }
 
+/** A list that stopped at the page limit while the portal had more: not a failure, but not the whole history. */
+export interface ExportTruncation extends Truncation {
+  where: string;
+}
+
 export interface ExportReport {
   /** Files written or kept, per top folder. */
   folders: Record<string, number>;
   problems: ExportProblem[];
+  /** Lists that are not complete. */
+  truncated: ExportTruncation[];
   /** Lab results the portal offers no PDF for: skipped, not failures. */
   withoutDocument: number;
   /** True when the session ended before the export finished; what was collected is kept. */
@@ -144,6 +152,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const documents = options.documents ?? true;
   const folders: Record<string, number> = {};
   const problems: ExportProblem[] = [];
+  const truncated: ExportTruncation[] = [];
   const startedAt = new Date(now()).toISOString();
   const fromDate = options.fromDate ?? DEFAULT_FROM_DATE;
   const toDate = options.toDate ?? israelDate(now()).split("-").reverse().join(".");
@@ -161,6 +170,15 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   };
   const problem = (where: string, e: unknown) => {
     problems.push({ where, what: (e instanceof Error ? e.message : String(e)).slice(0, 300), at: new Date(now()).toISOString() });
+  };
+  /** The fields a cut list's `list.json` carries. */
+  const marked = (cut: Truncation | undefined) => (cut ? { truncated: true, ...cut } : {});
+  /** Called once the list is on disk. */
+  const noteCut = (where: string, cut: Truncation | undefined) => {
+    if (!cut) return;
+    truncated.push({ where, ...cut });
+    const note = cutNote(cut.oldestDateRead, listKind(where));
+    log(`  not complete: stopped at the page limit${note ? `, ${note}` : ""}`);
   };
   const putJson = async (rel: string, value: unknown) => {
     await sink.putJson(rel, value);
@@ -191,10 +209,12 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     let labs: ListedLab[] = [];
     let archived: Omit<ListedLab, "refToken">[] = [];
     try {
-      labs = await client.listLabs({ fromDate, toDate });
+      let cut: Truncation | undefined;
+      labs = await client.listLabs({ fromDate, toDate, onTruncated: (c) => { cut = c; } });
       archived = labs.map(withoutToken);
-      await putJson("labs/list.json", wrap("lab-list", archived, { range: { fromDate, toDate } }));
+      await putJson("labs/list.json", wrap("lab-list", archived, { range: { fromDate, toDate }, ...marked(cut) }));
       log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
+      noteCut("labs/list.json", cut);
     } catch (e) {
       if (e instanceof ReauthenticationRequired) throw e;
       problem("labs/list.json", e);
@@ -254,9 +274,11 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     log("prescriptions");
     try {
       await sleep(pace);
-      const rx = await client.listPrescriptions({ includeExpired: options.includeExpired ?? true });
-      await putJson("prescriptions/list.json", wrap("prescription-list", rx));
+      let cut: Truncation | undefined;
+      const rx = await client.listPrescriptions({ includeExpired: options.includeExpired ?? true, onTruncated: (c) => { cut = c; } });
+      await putJson("prescriptions/list.json", wrap("prescription-list", rx, marked(cut)));
       log(`  ${rx.length} prescriptions`);
+      noteCut("prescriptions/list.json", cut);
     } catch (e) {
       if (e instanceof ReauthenticationRequired) throw e;
       problem("prescriptions/list.json", e);
@@ -372,9 +394,11 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
           : undefined;
       try {
         await sleep(pace);
-        rows = await client.listRecords(source.id, onPage ? { onPage } : {});
-        if (!(await putList(`${folder}/list.json`, rows, wrap("record-list", rows.map(withoutToken), { title: source.title, ...(source.notes ? { notes: source.notes } : {}) })))) continue;
+        let cut: Truncation | undefined;
+        rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; } });
+        if (!(await putList(`${folder}/list.json`, rows, wrap("record-list", rows.map(withoutToken), { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marked(cut) })))) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "row" : "rows"}`);
+        noteCut(`${folder}/list.json`, cut);
       } catch (e) {
         if (e instanceof ReauthenticationRequired) throw e;
         problem(`${folder}/list.json`, e);
@@ -413,13 +437,54 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   }
 
   await sink.putJson("export-errors.json", problems);
-  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, stopped, fromDate, toDate, documents, withoutDocument }));
+  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, stopped, fromDate, toDate, documents, withoutDocument }));
   await sink.putText("CLAUDE.md", "This folder's instructions are in README.md, beside this file:\n\n@README.md\n");
   await sink.putText("AGENTS.md", "Read README.md, beside this file, before anything else, and follow it: it is this folder's\ninstructions — what the export holds, what it lacks and how its records are shaped.\n");
-  return { folders, problems, stopped, withoutDocument };
+  return { folders, problems, truncated, stopped, withoutDocument };
 }
 
-function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
+/** The kind of a cut list, for the wording: a prescription list's date is not how far back it was read. */
+export function listKind(where: string): "prescriptions" | undefined {
+  return where.startsWith("prescriptions/") ? "prescriptions" : undefined;
+}
+
+/** The command that reads a cut list's older rows: `--from`/`--to` of `export` reach labs only. */
+function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: string | undefined): string {
+  // A prescription list's date is no `--to`: the reader of the README picks the ranges.
+  const range = oldestDateRead && !listKind(where) ? ` --to ${oldestDateRead}` : "";
+  // Dated, so that the next older export does not write over this one.
+  const folder = `~/clalit-older-results${oldestDateRead ? `-${oldestDateRead}` : ""}`;
+  const [section, source] = where.split("/");
+  const command =
+    section === "labs"
+      ? `export --only labs${range} --out ${folder}`
+      : section === "prescriptions"
+        ? `prescriptions --include-expired${range} --json`
+        : `records --source ${source}${range} --json`;
+  // Quoted unless plainly one word: a name may hold a space or an apostrophe.
+  const who = member ? ` --member ${/^[\p{L}\p{N}_-]+$/u.test(member) ? member : JSON.stringify(member)}` : "";
+  return `npx tsx packages/cli/src/main.ts ${command}${who}`;
+}
+
+function incompleteSection(truncated: ExportTruncation[], member: string | undefined): string {
+  if (truncated.length === 0) return "";
+  const lines = truncated.map((t) => {
+    const command = `\`${olderRowsCommand(t, member)}\``;
+    if (listKind(t.where)) return `- \`${t.where}\`: cut; ${cutNote(t.oldestDateRead, "prescriptions")}. Add \`--from\` and \`--to\` (dd.MM.yyyy) for each range to: ${command}`;
+    if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
+    return `- \`${t.where}\`: ${cutNote(t.oldestDateRead)}. Older rows: ${command}`;
+  });
+  return `
+## Lists that are not complete
+
+Reading stopped at the page limit while the portal had more pages. Do not present these lists as the whole history.
+Run the commands below in the clalit-mcp folder (the client's own, not this export).
+
+${lines.join("\n")}
+`;
+}
+
+function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
   const has = (f: string) => (r.folders[f] ?? 0) > 0;
   const failedIn = new Set(r.problems.map((p) => p.where.split("/")[0]));
   const missing = ["labs", "prescriptions", "lab-orders", "documents", "records"].filter((f) => !has(f));
@@ -432,7 +497,7 @@ function readme(r: { member: string | undefined; startedAt: string; folders: Rec
 > Anything you open in an AI assistant is sent to its provider and handled under that provider's privacy terms.
 
 Exported ${israelDate(Date.parse(r.startedAt))} by clalit-mcp ${PACKAGE_VERSION}, export layout ${EXPORT_LAYOUT}; everything here is the record of ${r.member ? `the family member ${r.member}` : "the person who signed in"}.
-${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}
+${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}${incompleteSection(r.truncated, r.member)}
 ## How to read this export
 
 - Every JSON file is a record as this client parsed it from the portal's page, wrapped with \`source\`, \`kind\`,
@@ -444,7 +509,7 @@ ${r.stopped ? "\n**This export was cut short**: the session ended before it fini
 ## What is here
 ${has("labs") ? `
 **\`labs/\`** · ${files(r.folders.labs)} — laboratory results from ${r.fromDate} to ${r.toDate} (the range asked of the
-portal; the portal's own default is far shorter). \`list.json\` is every row of the results list (\`data[]\`: \`date\`,
+portal; the portal's own default is far shorter). \`list.json\` is ${r.truncated.some((t) => t.where === "labs/list.json") ? 'the results list as far as it was read, not every row (see "Lists that are not complete")' : "every row of the results list"} (\`data[]\`: \`date\`,
 \`name\` (the lab section), \`doctor\`, \`testNumber\`, \`summary\`, \`hasDetail\`, \`ref\`).
 \`details/<date>_<id>_<name>.json\` is one result:
 \`data.analytes[]\` with \`name\`, \`result\` (the text as shown, unit included: \`113 %\`, \`0.52 Negative\`, \`FEW\`),

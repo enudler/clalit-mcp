@@ -1,3 +1,5 @@
+import type { Truncation } from "../truncation.js";
+
 /** One medicine nested under a prescription list row (own list only). */
 export interface PrescriptionMedicine {
   /** Opaque portal value from data-medicineId. */
@@ -23,13 +25,18 @@ export interface PrescriptionListItem {
   medicines: PrescriptionMedicine[];
 }
 
-/** Optional list filters mirroring observed WebForms field names. */
+/**
+ * Optional list filters mirroring observed WebForms field names. The list is read up to
+ * PRESCRIPTIONS_LIST_MAX_PAGES (40) pages; a cut read reports through `onTruncated`.
+ */
 export interface ListPrescriptionsOptions {
   /** Inclusive from-date as the portal datepicker expects (often dd/MM/yyyy). */
   fromDate?: string;
   toDate?: string;
   /** Maps to chkIncludeExpiredPrescriptions when true. */
   includeExpired?: boolean;
+  /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
+  onTruncated?: (cut: Truncation) => void;
 }
 
 /**
