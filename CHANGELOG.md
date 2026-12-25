@@ -2,7 +2,7 @@
 
 ## 2026-12-25
 
-- **One failing hospital no longer hides the others**: `list_records` / `records` for `hospital_labs`, `hospital_visits` and `imaging_hospitals` return the other hospitals' rows when one answers with the portal's temporary fault, with `incomplete: true`, `failedHospitals` and `failedHospitalsAdvice`. An export marks the `list.json`, keeps the rows an earlier run had for those hospitals, and names them in its README, `export-errors.json` and log. If every hospital fails, it is still an error. A `hospital_labs` search that faults now tries the last 60 days before splitting the range, so a hospital that always fails costs 4 requests.
+- **One failing hospital no longer hides the others**: `list_records` / `records` for `hospital_labs`, `hospital_visits` and `imaging_hospitals` return the other hospitals' rows when one answers with the portal's temporary fault, with `incomplete: true`, `failedHospitals` and `failedHospitalsAdvice`. An export marks the `list.json`, keeps the rows an earlier run had for those hospitals, and names them in its README, `export-errors.json` and log. If every hospital fails, it is still an error, and when the first 3 in the menu fail before any has answered, the others are not asked. Identical rows from two hospitals are now both kept (they used to collapse into one). A `hospital_labs` search that faults now tries the last 60 days before splitting the range, so a hospital that always fails costs 4 requests.
 
 ## 2026-12-24
 

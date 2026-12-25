@@ -25,7 +25,7 @@ npx tsx packages/cli/src/main.ts mcp
 
 `labs`, `prescriptions` and `records` read up to 40 pages per search. A cut answer says `truncated: true` in `--json`, with `oldestDateRead` and `advice`; without `--json` the advice goes to stderr. The exit code stays `0`.
 
-When `records` searches per hospital and some hospitals answer with Clalit's temporary fault, `--json` says `incomplete: true` with `failedHospitals` and `failedHospitalsAdvice` (without `--json`, the advice goes to stderr), and the exit code stays `0`. Such a list is not complete, and an empty one is not "no records". When every hospital fails, it is an error.
+When `records` searches per hospital and some hospitals answer with Clalit's temporary fault, `--json` says `incomplete: true` with `failedHospitals` and `failedHospitalsAdvice` (without `--json`, the advice goes to stderr), and the exit code stays `0`. Such a list is not complete, and an empty one is not "no records". When every hospital fails, it is an error; it is also one, and the other hospitals are not asked, when the first 3 in the menu fail before any has answered.
 
 Exit codes: `0` success, `1` operation failure, `2` usage, `3` login / Imperva block.
 
