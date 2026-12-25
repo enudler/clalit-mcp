@@ -274,7 +274,8 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         } catch (e) {
           if (e instanceof ReauthenticationRequired) throw e;
           problem(rel, e);
-          continue;
+          // A page that is not recognised may still offer the PDF, then the only way to read the result.
+          if (!(e instanceof ClalitError && e.code === "LAB_DETAIL_SHAPE")) continue;
         }
       }
       if (documents) {

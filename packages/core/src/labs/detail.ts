@@ -1,10 +1,13 @@
 import * as cheerio from "cheerio";
-import { ParseError } from "../errors.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
+import { assertNotFailedPage } from "../webforms.js";
 import type { LabAnalyte, LabDetailRef, LabResultDetail } from "./types.js";
 
 const DOWNLOAD_HINT = /download|הורד|pdf|שמור|מסמך|Print|btnDownload|lnkDownload/i;
 /** The number a result cell starts with, separators and all. */
 const LEADING_NUMBER = /^[-+]?\d[\d.,]*/;
+const NAME_HEADING = /^(שם ה?בדיקה|בדיקה|test( name)?)$/i;
+const RESULT_HEADING = /^(תוצאה|result)$/i;
 
 /**
  * Parse LabTestDetails.aspx HTML into structured analytes + document affordance.
@@ -30,6 +33,9 @@ const LEADING_NUMBER = /^[-+]?\d[\d.,]*/;
  *
  * The header (`.UserDetails`) names the member and their ID number; neither is read. Only the
  * sample's date-time is taken from it.
+ *
+ * A page with no results, organism or lab remarks throws: sign-in, the portal's temporary fault, or
+ * `LAB_DETAIL_SHAPE`.
  */
 export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDetail {
   if (!ref.s || !ref.d || !ref.ls) throw new ParseError("INVALID_REF");
@@ -141,9 +147,14 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
 
   // Layout 0: the shape the first fixture guessed (plain name | result | units | range | flag table),
   // kept so an older or simpler page still yields something.
+  // Only a table headed by a test name and a result: any other two-column table is page chrome.
   if (analytes.length === 0) {
     for (const table of $("table").toArray()) {
-      for (const tr of $(table).find("tr").toArray()) {
+      // A table's own rows and headings, not those of tables nested in it.
+      const own = (selector: string) => $(table).find(selector).toArray().filter((el) => $(el).closest("table").is(table));
+      const headings = own("th").map((th) => clean($(th).text()));
+      if (!headings.some((h) => NAME_HEADING.test(h)) || !headings.some((h) => RESULT_HEADING.test(h))) continue;
+      for (const tr of own("tr")) {
         if ($(tr).find("th").length) continue;
         const cells = $(tr).find("td").toArray().map((td) => clean($(td).text()));
         const [name, result, units, referenceRange, flag] = cells;
@@ -159,6 +170,16 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
     }
   }
 
+  // No results at all: a failed page, or one this parser does not know, is not an empty result.
+  if (analytes.length === 0) {
+    assertNotFailedPage(html);
+    const organism = clean($(".LabDetailsMicroKotOrganism").first().text());
+    const remarks = $("table.LabTestNotes").toArray().some((table) => $(table).find("tr").toArray().slice(1).some((tr) => clean($(tr).text())));
+    if (!organism && !remarks) {
+      throw new ParseError("LAB_DETAIL_SHAPE", `The lab result page was not recognised. ${NOTHING_READ}`);
+    }
+  }
+
   // The lab's own remarks on particular tests ("הערות המעבדה": test name, then lines).
   $("table.LabTestNotes").each((_, table) => {
     const rows = $(table).find("tr").toArray().map((tr) => lines($(tr))).filter(Boolean);
@@ -171,7 +192,7 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
     if (text && !notes.includes(text)) notes.push(text);
   });
 
-  const documentEventTarget = findDocumentControl($);
+  const documentEventTarget = documentControlIn($);
 
   return {
     ref,
@@ -247,7 +268,12 @@ function showRange(min: string, max: string): string {
   return max ? `≤${max}` : `≥${min}`;
 }
 
-function findDocumentControl($: cheerio.CheerioAPI): string | undefined {
+/** The postback control that downloads the result's document, when the page offers one. */
+export function findDocumentControl(html: string): string | undefined {
+  return documentControlIn(cheerio.load(html));
+}
+
+function documentControlIn($: cheerio.CheerioAPI): string | undefined {
   let target: string | undefined;
   // The live page: a left-menu link "לשמור את התוצאות כ־PDF" that posts back (onclick Export('pdf')).
   $("a[onclick*=\"Export('pdf')\"], a[onclick*='Export(&#39;pdf&#39;)']").each((_, el) => {

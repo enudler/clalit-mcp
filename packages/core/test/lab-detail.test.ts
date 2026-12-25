@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { ReauthenticationRequired } from "../src/errors.js";
 import { parseLabDetailHtml, splitResult } from "../src/labs/detail.js";
 import { assertPdfBytes, buildLabDocument, filenameFromContentDisposition } from "../src/labs/document.js";
 
@@ -168,6 +169,46 @@ describe("reference ranges", () => {
     expect(gridRow("1,023", "1.005", "1.030", "1,023").flag).toBeUndefined();
     expect(gridRow("", "1", "3", "5").flag).toBe("H");
     expect(gridRow("", "100", "1,000", "1,500").flag).toBe("H");
+  });
+});
+
+describe("failed and unrecognised pages", () => {
+  const fault = "<span>תקלה זמנית. נסה שוב מאוחר יותר</span>";
+  const error = (html: string) => {
+    try {
+      parseLabDetailHtml(html, ref);
+    } catch (e) {
+      return e;
+    }
+    throw new Error("parsed");
+  };
+
+  test("the portal's temporary fault, with and without a form", () => {
+    for (const html of [`<html><body>${fault}</body></html>`, `<form><input type="hidden" name="__VIEWSTATE" value="v" />${fault}</form>`]) {
+      expect(error(html)).toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+    }
+  });
+
+  test("a sign-in page", () => {
+    expect(error(readFileSync(join(fixtures, "login-page.html"), "utf8"))).toBeInstanceOf(ReauthenticationRequired);
+  });
+
+  test.each([
+    ["an unknown page", "<html><body><p>Something else</p></body></html>"],
+    ["an empty body", ""],
+    ["an empty grid", `<table id="tblSingleTestResult"><tr><th>בדיקה</th><th>תוצאה</th></tr></table>`],
+    ["a two-column table of page chrome", "<table><tr><td>Menu</td><td>Home</td></tr></table>"],
+    ["chrome around a headed table", "<table><tr><td>Menu</td><td><table><tr><th>בדיקה</th><th>תוצאה</th></tr></table></td></tr></table>"],
+    ["a remark-like element", `<div id="pageComment">hello</div>`],
+  ])("%s is not an empty result", (_, html) => {
+    expect(error(html)).toMatchObject({ code: "LAB_DETAIL_SHAPE" });
+  });
+
+  test("hidden fault text on a good page changes nothing", () => {
+    const html = readFileSync(join(fixtures, "lab-detail.html"), "utf8");
+    const hidden = html.replace("</body>", `<div style="display:none">${fault}</div></body>`);
+    expect(hidden).not.toBe(html);
+    expect(parseLabDetailHtml(hidden, ref)).toEqual(parseLabDetailHtml(html, ref));
   });
 });
 
