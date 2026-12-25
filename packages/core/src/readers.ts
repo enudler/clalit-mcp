@@ -65,6 +65,7 @@ import {
   referralsHaveNextPage,
   REFERRALS_NEXT_TARGET,
   REFERRALS_SOURCE_ID,
+  type FailedHospital,
   type ListRecordsOptions,
   type RecordDocument,
   type RecordRef,
@@ -499,7 +500,9 @@ export class ClalitReaders {
    * one (once per dropdown option for fan-out sources), walk the pager when
    * there is one, and otherwise split a full page by date as the document
    * grids are. Rows are kept as shown; refs only for rows the portal gives a
-   * PDF action to.
+   * PDF action to. A hospital whose search ends in the portal's temporary fault
+   * does not hide the others: its rows read so far are kept and
+   * `onFailedHospitals` is told. When every hospital fails, that is an error.
    */
   async listRecords(sourceId: string, options: ListRecordsOptions = {}): Promise<RecordRow[]> {
     this.transport.assertNotIdleExpired();
@@ -541,6 +544,8 @@ export class ClalitReaders {
     const to = options.toDate ?? todayPortalDate();
     const collected: RecordRow[] = [];
     const seen = new Set<string>();
+    const failed: FailedHospital[] = [];
+    let lastFault: unknown;
     for (const option of fanOut) {
       const fixed = {
         ...search.fields,
@@ -551,7 +556,12 @@ export class ClalitReaders {
         option && search.fanOutSelect
           ? { ...row, fields: { "בית חולים": option[1], ...row.fields }, cells: [option[1], ...row.cells], context: { select: search.fanOutSelect, value: option[0] } }
           : row;
-      const onPage = options.onPage ? async (rows: RecordRow[]) => options.onPage!(rows.map(decorate)) : undefined;
+      // Every page as it arrives: what is left of this hospital if a later request fails.
+      const arrived: RecordRow[] = [];
+      const onPage = async (pageRows: RecordRow[]) => {
+        arrived.push(...pageRows);
+        await options.onPage?.(pageRows.map(decorate));
+      };
       const searchOnce = async (rangeFrom: string, rangeTo: string): Promise<RecordRow[]> => {
         const fields = { ...fixed, [search.fromField]: rangeFrom, [search.toField]: rangeTo };
         const fresh = await readPage(await this.transport.request(url));
@@ -567,15 +577,27 @@ export class ClalitReaders {
       };
       // A pager source is asked for its whole range at once (its pager is walked); when the portal answers its
       // own "temporary fault" for a range that wide, the range is halved until it answers.
-      const rows = source.pagerLinkPrefix
-        ? await searchSplittingOnFault(searchOnce, from, to)
-        : await searchSplittingRows(searchOnce, from, to);
+      // One hospital among several may fault for every range, so that is probed before splitting far.
+      const splitting = !source.pagerLinkPrefix ? searchSplittingRows : option ? searchHospitalOnFault : searchSplittingOnFault;
+      let rows: RecordRow[];
+      try {
+        rows = await splitting(searchOnce, from, to);
+      } catch (e) {
+        if (!option || !isPortalFault(e)) throw e;
+        failed.push({ value: option[0], name: option[1] });
+        lastFault = e;
+        rows = arrived;
+      }
       for (const row of rows) {
         const key = JSON.stringify([row.cells, row.ref?.actionUrl ?? ""]);
         if (seen.has(key)) continue;
         seen.add(key);
         collected.push(decorate(row));
       }
+    }
+    if (failed.length) {
+      if (failed.length === fanOut.length) throw lastFault;
+      options.onFailedHospitals?.(failed);
     }
     reportCuts();
     return collected;
@@ -812,6 +834,41 @@ async function searchSplittingRows(
   return [...newer, ...older];
 }
 
+const DAY_MS = 86_400_000;
+/** A range shorter than this is not split further on a fault. */
+const MIN_FAULT_SPLIT_DAYS = 60;
+
+function isPortalFault(e: unknown): boolean {
+  return e instanceof UpstreamError && e.code === "PORTAL_TEMPORARY_FAULT";
+}
+
+/**
+ * The same as `searchSplittingOnFault` for one hospital's search, which may fault whatever the range:
+ * before splitting, the most recent days are asked for, and a fault there gives the hospital up. When
+ * they answer, the range was too wide: the rest is split and read, newer half first.
+ */
+async function searchHospitalOnFault(
+  searchOnce: (from: string, to: string) => Promise<RecordRow[]>,
+  from: string,
+  to: string,
+): Promise<RecordRow[]> {
+  try {
+    return await searchOnce(from, to);
+  } catch (e) {
+    const start = parsePortalDate(from);
+    const end = parsePortalDate(to);
+    if (!isPortalFault(e) || start === undefined || end === undefined || end - start < MIN_FAULT_SPLIT_DAYS * DAY_MS) throw e;
+    const probeStart = end - (MIN_FAULT_SPLIT_DAYS - 1) * DAY_MS;
+    const recent = await searchOnce(formatPortalDate(probeStart), to);
+    const restEnd = probeStart - DAY_MS;
+    if (restEnd - start < MIN_FAULT_SPLIT_DAYS * DAY_MS) return [...recent, ...(await searchOnce(from, formatPortalDate(restEnd)))];
+    const mid = start + Math.floor((restEnd - start) / DAY_MS / 2) * DAY_MS;
+    const newer = await searchSplittingOnFault(searchOnce, formatPortalDate(mid + DAY_MS), formatPortalDate(restEnd));
+    const older = await searchSplittingOnFault(searchOnce, from, formatPortalDate(mid));
+    return [...recent, ...newer, ...older];
+  }
+}
+
 /** Halve a range the portal cannot answer at once (PORTAL_TEMPORARY_FAULT), down to about two months. */
 async function searchSplittingOnFault(
   searchOnce: (from: string, to: string) => Promise<RecordRow[]>,
@@ -823,11 +880,10 @@ async function searchSplittingOnFault(
   } catch (e) {
     const start = parsePortalDate(from);
     const end = parsePortalDate(to);
-    const day = 86_400_000;
-    if (!(e instanceof UpstreamError && e.code === "PORTAL_TEMPORARY_FAULT") || start === undefined || end === undefined || end - start < 60 * day) throw e;
-    const mid = start + Math.floor((end - start) / day / 2) * day;
+    if (!isPortalFault(e) || start === undefined || end === undefined || end - start < MIN_FAULT_SPLIT_DAYS * DAY_MS) throw e;
+    const mid = start + Math.floor((end - start) / DAY_MS / 2) * DAY_MS;
     const older = await searchSplittingOnFault(searchOnce, from, formatPortalDate(mid));
-    const newer = await searchSplittingOnFault(searchOnce, formatPortalDate(mid + day), to);
+    const newer = await searchSplittingOnFault(searchOnce, formatPortalDate(mid + DAY_MS), to);
     return [...newer, ...older];
   }
 }

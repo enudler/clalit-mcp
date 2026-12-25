@@ -32,6 +32,12 @@ export interface RecordRow {
   context?: { select: string; value: string };
 }
 
+/** A hospital's option in the page's menu. */
+export interface FailedHospital {
+  value: string;
+  name: string;
+}
+
 export interface ListRecordsOptions {
   /** Inclusive from-date (`dd.MM.yyyy`). Defaults to the source's earliest date. */
   fromDate?: string;
@@ -45,6 +51,8 @@ export interface ListRecordsOptions {
   onPage?: (rows: RecordRow[]) => Promise<void>;
   /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
   onTruncated?: (cut: Truncation) => void;
+  /** Called once, after reading, when some (not all) hospitals ended in the portal's temporary fault. */
+  onFailedHospitals?: (failed: FailedHospital[]) => void;
 }
 
 export interface RecordDocument {

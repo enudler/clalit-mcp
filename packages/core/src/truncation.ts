@@ -3,6 +3,7 @@
  * so no caller presents the rows it has as the whole history.
  */
 import { LABS_LIST_MAX_PAGES } from "./constants.js";
+import type { FailedHospital } from "./records/types.js";
 
 export interface Truncation {
   /** dd.MM.yyyy. Omitted when no row read has a readable date. */
@@ -68,5 +69,16 @@ export function truncationFields(cut: Truncation | undefined, list?: "prescripti
     truncated: true,
     ...(oldestDateRead ? { oldestDateRead } : {}),
     advice: `Not the whole history: reading stopped at the ${LABS_LIST_MAX_PAGES}-page limit and the portal has more pages. ${next}`,
+  };
+}
+
+/** `{}` when every hospital was read; otherwise the fields a caller adds to its answer. */
+export function failedHospitalFields(failed: FailedHospital[] | undefined): { incomplete?: true; failedHospitals?: string[]; failedHospitalsAdvice?: string } {
+  if (!failed?.length) return {};
+  const names = failed.map((h) => h.name);
+  return {
+    incomplete: true,
+    failedHospitals: names,
+    failedHospitalsAdvice: `Not complete: Clalit answered with a temporary fault for these hospitals, so they could not be read in full: ${names.join(", ")}. Rows of theirs, if any, are only part. This does not mean there are no records there. Try again later.`,
   };
 }
