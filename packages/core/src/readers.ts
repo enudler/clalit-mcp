@@ -20,6 +20,7 @@ import {
   buildLabDocument,
   decodeLabRef,
   encodeLabRef,
+  findDocumentControl,
   nextLabPagerPage,
   parseLabDetailHtml,
   parseLabsListHtml,
@@ -250,25 +251,29 @@ export class ClalitReaders {
 
   /**
    * getLabDocument — POST LabTestDetails.aspx with __EVENTTARGET download control
-   * → application/octet-stream / PDF. Uses event target from a fresh detail parse.
+   * → application/octet-stream / PDF. Uses the control and form state of one fresh GET of the page.
+   * A page whose results are not recognised may still offer the PDF; a fault or sign-in page is an error.
    */
   async getLabDocument(refOrToken: LabDetailRef | string): Promise<LabDocument> {
     this.transport.assertNotIdleExpired();
     const ref = typeof refOrToken === "string" ? decodeLabRef(refOrToken) : refOrToken;
     assertOwnRef(ref);
-    const detail = await this.getLabResult(ref);
-    if (!detail.hasDocument || !detail.documentEventTarget) {
-      throw new UpstreamError("NO_DOCUMENT");
+    const html = await readPage(await this.transport.request(detailUrl(ref)));
+    // Parsed before the control is used: a failed page may carry a download link in its menu.
+    let unrecognised: ParseError | undefined;
+    try {
+      parseLabDetailHtml(html, ref);
+    } catch (e) {
+      if (!(e instanceof ParseError && e.code === "LAB_DETAIL_SHAPE")) throw e;
+      unrecognised = e;
     }
-
-    // Re-GET for fresh VIEWSTATE before POST
-    const page = await this.transport.request(detailUrl(ref));
-    const html = await readPage(page);
+    const target = findDocumentControl(html);
+    if (!target) throw unrecognised ?? new UpstreamError("NO_DOCUMENT");
     const state = extractWebFormsState(html);
     const post = await this.transport.request(detailUrl(ref), {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: buildPostBackBody(state, {}, detail.documentEventTarget, ""),
+      body: buildPostBackBody(state, {}, target, ""),
     });
 
     const ct = post.headers.get("content-type") ?? "";

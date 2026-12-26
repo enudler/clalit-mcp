@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { ReauthenticationRequired, UpstreamError } from "../src/errors.js";
+import { ParseError, ReauthenticationRequired, UpstreamError } from "../src/errors.js";
 import { exportAll, exportName, isoDate, safeTitle, shortHash, type ExportClient, type ExportSink } from "../src/export/index.js";
 import { decodeDocumentRef, encodeDocumentRef } from "../src/documents/index.js";
 import { decodeRecordRef, encodeRecordRef } from "../src/records/index.js";
@@ -224,6 +224,23 @@ describe("exportAll", () => {
     expect(report.problems[0]!.where).toMatch(/^labs\/files\/.*\.pdf$/);
     expect([...sink.files.keys()].filter((n) => n.startsWith("labs/details/"))).toHaveLength(labs.filter((l) => l.hasDetail).length);
     expect(sink.files.get("README.md")).toMatch(/## What this export failed to collect\n\nA list named here was not read.*\n\n- `labs\/files\//);
+  });
+
+  test.each([
+    ["LAB_DETAIL_SHAPE", new ParseError("LAB_DETAIL_SHAPE", "The lab result page was not recognised."), true],
+    ["a temporary fault", new UpstreamError("PORTAL_TEMPORARY_FAULT", 200), false],
+  ])("a result page that fails with %s is recorded, and the PDF is tried only when the page was unrecognised", async (_, error, pdf) => {
+    const { client, calls, labs } = fakeClient();
+    const count = labs.filter((l) => l.hasDetail).length;
+    const sink = new MemorySink();
+    const failing: ExportClient = { ...client, getLabResult: () => Promise.reject(error) };
+    const report = await exportAll(failing, sink, { ...clock, only: ["labs"] });
+    const files = [...sink.files.keys()];
+    expect(report.problems).toHaveLength(count); // every row was processed
+    expect(report.problems[0]).toMatchObject({ what: error.message });
+    expect(files.filter((n) => n.startsWith("labs/details/"))).toEqual([]);
+    expect(files.filter((n) => n.startsWith("labs/files/"))).toHaveLength(pdf ? count : 0);
+    expect(calls.filter((c) => c === "getLabDocument")).toHaveLength(pdf ? count : 0);
   });
 
   test("an ended session stops the export, keeps what was collected, and says so in the root files", async () => {

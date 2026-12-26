@@ -80,7 +80,49 @@ describe("ClalitReaders against fixtures", () => {
     const doc = await docReaders.getLabDocument(labs[0]!.ref!);
     expect(doc.filename).toBe("blood-count.pdf");
     expect(Buffer.from(doc.bytes).toString("utf8").startsWith("%PDF")).toBe(true);
-    expect(detailHits).toBeGreaterThanOrEqual(2);
+    expect(detailHits).toBe(2); // one GET and one POST
+  });
+});
+
+describe("ClalitReaders getLabDocument on pages without results", () => {
+  const ref = { s: "opaqueS1", d: "20250315", ls: "opaqueLS1" };
+  const link = `<a id="x_lnkDownloadPdf" href="javascript:__doPostBack('x$lnkDownloadPdf','')">PDF</a>`;
+
+  function portal(body: string) {
+    const posts: string[] = [];
+    const transport = {
+      assertNotIdleExpired(): void {},
+      async request(_input: string | URL, init?: RequestInit): Promise<Response> {
+        if (init?.method === "POST") {
+          posts.push(String(init.body));
+          return new Response("%PDF-1.4 synthetic", { status: 200, headers: { "content-type": "application/pdf" } });
+        }
+        return new Response(`<form><input type="hidden" name="__VIEWSTATE" value="vs" />${body}</form>`, {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        });
+      },
+    } as unknown as ClalitTransport;
+    return { readers: new ClalitReaders(transport), posts };
+  }
+
+  test("an unrecognised page with a PDF link gives the PDF", async () => {
+    const { readers, posts } = portal(`<p>Something else</p>${link}`);
+    const doc = await readers.getLabDocument(ref);
+    expect(Buffer.from(doc.bytes).toString("utf8").startsWith("%PDF")).toBe(true);
+    expect(new URLSearchParams(posts[0]).get("__EVENTTARGET")).toBe("x$lnkDownloadPdf");
+  });
+
+  test("an unrecognised page without a link is a shape error, not 'no PDF'", async () => {
+    const { readers, posts } = portal("<p>Something else</p>");
+    await expect(readers.getLabDocument(ref)).rejects.toMatchObject({ code: "LAB_DETAIL_SHAPE" });
+    expect(posts).toEqual([]);
+  });
+
+  test.each(["", link])("a fault page is the fault, and nothing is posted (%#)", async (extra) => {
+    const { readers, posts } = portal(`<span>תקלה זמנית. נסה שוב מאוחר יותר</span>${extra}`);
+    await expect(readers.getLabDocument(ref)).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
+    expect(posts).toEqual([]);
   });
 });
 
