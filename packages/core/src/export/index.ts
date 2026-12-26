@@ -152,6 +152,13 @@ function stem(...parts: (string | undefined)[]): string {
   return parts.filter(Boolean).join("_");
 }
 
+/** What a result says, without what the portal issues anew on each render (its ref, the history link's query). */
+function resultContent(detail: Partial<LabResultDetail> | undefined): string {
+  if (!detail) return "";
+  const { title, date, time, testNumber, analytes, notes } = detail;
+  return JSON.stringify([title, date, time, testNumber, analytes?.map(({ compare: _compare, ...a }) => a), notes]);
+}
+
 export async function exportAll(client: ExportClient, sink: ExportSink, options: ExportOptions = {}): Promise<ExportReport> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -419,24 +426,42 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       const onPage =
         source.detail === "hospital_lab"
           ? async (pageRows: RecordRow[]) => {
-              for (const row of pageRows) {
+              const linked = pageRows.flatMap((row) => {
                 const link = row.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
-                if (!link) continue;
+                if (!link) return [];
                 const testNumber = row.fields["מספר הבדיקה"] ?? "";
                 const name = stem(isoDate(row.date), shortHash(row.context?.value ?? "", row.date ?? "", testNumber, row.fields["תחום המעבדה"] ?? ""), safeTitle(Object.values(row.fields).slice(0, 3).join("-")));
-                const rel = `${folder}/details/${name}.json`;
-                if (await sink.exists(rel)) {
-                  count(rel);
+                return [{ row, link, testNumber, name }];
+              });
+              for (const { row, link, testNumber, name } of linked) {
+                const base = `${folder}/details/${name}.json`;
+                const saved = await sink.exists(base);
+                // The name may stand for another test than the one saved under it: a row without a number (on any
+                // page, in any run), or a second row of this page with its own link. Only reading it can tell.
+                const shared = !testNumber || linked.some((o) => o.name === name && o.link !== link);
+                if (saved && !shared) {
+                  count(base);
                   continue;
                 }
                 try {
                   await sleep(pace);
                   const detail = await client.getHospitalLabResult({ link });
+                  let rel = base;
+                  if (saved) {
+                    // The first of a name keeps it; a different result gets its content's hash, the same on every run.
+                    const previous = (await sink.readJson?.(base).catch(() => undefined)) as { data?: LabResultDetail } | undefined;
+                    const content = resultContent(detail);
+                    if (resultContent(previous?.data) !== content) rel = `${folder}/details/${name}_${shortHash(content)}.json`;
+                    if (rel === base || (await sink.exists(rel))) {
+                      count(rel);
+                      continue;
+                    }
+                  }
                   await putJson(rel, wrap("hospital-lab-result", detail, { list: withoutToken(row) }));
                   detailsDone++;
                 } catch (e) {
                   if (e instanceof ReauthenticationRequired) throw e;
-                  problem(rel, e);
+                  problem(base, saved ? `a result with this name is saved, but another test may share it and could not be read: ${e instanceof Error ? e.message : String(e)}` : e);
                 }
               }
               if (detailsDone) log(`  ${detailsDone} results read so far`);

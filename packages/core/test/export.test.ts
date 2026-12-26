@@ -114,6 +114,48 @@ function fakeClient(opts: { failDocument?: boolean; noDocument?: boolean; endSes
 
 const clock = { now: () => Date.parse("2026-10-14T10:00:00Z"), sleep: async () => {} };
 
+describe("hospital lab results that share a file name", () => {
+  // Made-up hospital and rows; a link is new with every run, the result behind it is not.
+  const run = async (sink: MemorySink, tests: string[], { testNumber = "", pageSize = 2 } = {}) => {
+    const { client } = fakeClient();
+    const rowOf = (test: string) => ({ source: "hospital_labs", date: "05.03.2020", fields: { "תחום המעבדה": "Section A", "מספר הבדיקה": testNumber }, cells: ["05.03.2020", "Section A", testNumber], links: [`/OnlineWeb/Services/HospitalsLabs/HospitalsLabTestDetails.aspx?s=${test}&d=${Math.random()}&h=1`], context: { select: "x", value: "1" } });
+    client.listRecords = async (_id, options) => {
+      const rows = tests.map(rowOf);
+      for (let i = 0; i < rows.length; i += pageSize) await options?.onPage?.(rows.slice(i, i + pageSize));
+      return rows;
+    };
+    client.getHospitalLabResult = async ({ link }) => {
+      const test = new URL(link!, "https://e-services.clalit.co.il").searchParams.get("s")!;
+      return { ref: { s: test, d: String(Math.random()), ls: "h" }, title: "Section A", analytes: [{ name: "A", result: test }], notes: [], hasDocument: false };
+    };
+    const report = await exportAll(client, sink, { ...clock, only: ["hospital_labs"] });
+    expect(report.problems).toEqual([]);
+    const files = [...sink.files.keys()].filter((n) => n.startsWith("records/hospital_labs/details/")).sort();
+    return Object.fromEntries(files.map((n) => [n, sink.json(n).data.analytes[0].result as string]));
+  };
+
+  test.each([
+    ["without a number, on one page", "", 2],
+    ["without a number, on two pages", "", 1],
+    ["with one number, on one page", "100", 2],
+  ])("both are saved %s, under names that stay over runs", async (_name, testNumber, pageSize) => {
+    const sink = new MemorySink();
+    const first = await run(sink, ["1", "2"], { testNumber, pageSize });
+    expect(Object.values(first).sort()).toEqual(["1", "2"]);
+    expect(await run(sink, ["2", "1"], { testNumber, pageSize })).toEqual(first);
+  });
+
+  test("the name of a single result is unchanged, and a later second one does not replace it", async () => {
+    const sink = new MemorySink();
+    const [only] = Object.keys(await run(sink, ["1"]));
+    expect(only).toMatch(/\/2020-03-05_[0-9a-f]{8}_[^/]*(?<!_[0-9a-f]{8})\.json$/);
+    // The new one is listed first, on a page of its own: the old name stays with the old result.
+    const both = await run(sink, ["2", "1"], { pageSize: 1 });
+    expect(both[only!]).toBe("1");
+    expect(Object.values(both).sort()).toEqual(["1", "2"]);
+  });
+});
+
 describe("exportAll", () => {
   test("writes every section as the folder layout, with the root files, and asks for the whole history", async () => {
     const { client, calls, labs, orders } = fakeClient();
