@@ -69,7 +69,7 @@ Labs, prescriptions and records are read up to 40 pages per search. A cut answer
 
 A document or record list may say `truncated: true` with `fullPage: true`: a single day (`fullDays`), or `form17`, filled the portal's 10-row page. Say there may be more, that a narrower range will not show it, and to check Clalit Online.
 
-A hospital lab result asked for by date fails with `SEVERAL_TESTS` when that day has several tests: ask which one is meant, or read each by its test number; never pick one yourself.
+A hospital lab result asked for by date or test number fails with `SEVERAL_TESTS` when several tests match: ask which one is meant, or narrow it with the test number, section (`--section`) or date; never pick one yourself. Tests that share all three can only be read from an `export`.
 
 A per-hospital list (`hospital_summaries` documents; `hospital_labs`, `hospital_visits`, `imaging_hospitals` records) may say `incomplete: true` with `failedHospitals` (on stderr without `--json`; in an export, under "Lists that are not complete"). Never present it as complete, and never as "no records", also when it has no rows: name the hospitals that could not be read and suggest trying again later.
 

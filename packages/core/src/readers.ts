@@ -109,14 +109,27 @@ async function assertDocumentExists(res: Response): Promise<void> {
   if (!res.ok) throw new UpstreamError("DOCUMENT_CHECK_FAILED", res.status);
 }
 
-/** Every test of a date that has several: the caller has to say which one it means. */
-function severalTests(date: string, rows: RecordRow[]): ParseError {
-  const tests = rows.map((r) => `${r.fields["מספר הבדיקה"] || "no test number"} (${r.fields["תחום המעבדה"] ?? ""})`);
-  const unnumbered = rows.some((r) => !r.fields["מספר הבדיקה"]) ? " A test without a number cannot be asked for alone; `export` reads every result." : "";
-  return new ParseError(
-    "SEVERAL_TESTS",
-    `Several tests on ${date} at this hospital: ${tests.join(", ")}. Ask again with one test number (testNumber, or --test on the command line).${unnumbered}`,
-  );
+/**
+ * Several tests match what was asked for: list them and say what would tell them apart, so none is picked for
+ * the caller.
+ */
+function severalTests(asked: { testNumber?: string; date?: string; section?: string }, rows: RecordRow[]): ParseError {
+  const number = (r: RecordRow) => r.fields["מספר הבדיקה"] || "no test number";
+  const section = (r: RecordRow) => r.fields["תחום המעבדה"] ?? "";
+  const differ = (of: (r: RecordRow) => unknown) => new Set(rows.map(of)).size > 1;
+  const listed = rows.map((r) => `${asked.date ? "" : `${r.date ?? "undated"} `}${number(r)} (${section(r)})`);
+  const ways = [
+    !asked.testNumber && differ(number) ? "one test number (testNumber, or --test on the command line)" : "",
+    !asked.section && differ(section) ? "one section (section, or --section)" : "",
+    !asked.date && differ((r) => r.date) ? "its date (date, or --date)" : "",
+  ].filter(Boolean);
+  const alike = new Set(rows.map((r) => JSON.stringify([r.date, number(r), section(r)]))).size < rows.length;
+  const advice = [
+    ways.length ? `Ask again with ${ways.join(" or ")}.` : "",
+    alike ? "Tests with the same date, number and section cannot be opened one at a time; `export` saves each of them." : "",
+  ].filter(Boolean);
+  const what = asked.date ? `on ${asked.date}` : `with number ${asked.testNumber}`;
+  return new ParseError("SEVERAL_TESTS", `Several tests ${what} at this hospital: ${listed.join(", ")}. ${advice.join(" ")}`);
 }
 
 function detailUrl(ref: LabDetailRef): string {
@@ -755,8 +768,9 @@ export class ClalitReaders {
    * it apart (the test number, or its date and section), the hospital's
    * search is replayed, the pager walked until the row is found, and that
    * fresh link followed — as a person would: pick the hospital, show, open.
-   * By date alone, only that day is searched and every page of it is read: when
-   * it holds several tests none is picked (SEVERAL_TESTS).
+   * Every page of the search is read: when several tests match the number, date
+   * and section given, none is picked (SEVERAL_TESTS). With a date, only that
+   * day is searched, and a slightly wider range when the day comes back empty.
    * With a bare link and no row to match, the link is tried as is.
    */
   async getHospitalLabResult(
@@ -767,42 +781,62 @@ export class ClalitReaders {
     const search = source.search!;
     let link = row.link;
     if (row.context?.select && (row.testNumber || row.date)) {
-      const byDate = row.testNumber ? undefined : row.date;
-      if (byDate) assertPortalDates({ fromDate: byDate });
+      if (row.date) assertPortalDates({ fromDate: row.date });
+      const { select, value } = row.context;
       const listUrl = PORTAL_ORIGIN + source.path;
-      const fields = {
-        ...search.fields,
-        [row.context.select]: row.context.value,
-        [search.fromField]: byDate ?? search.minDate,
-        [search.toField]: byDate ?? todayPortalDate(),
-      };
-      const matches = (r: RecordRow) =>
-        row.testNumber
-          ? Object.values(r.fields).includes(row.testNumber)
-          : r.date === byDate && (!row.section || Object.values(r.fields).includes(row.section));
+      const range = (from: string, to: string) => ({ ...search.fields, [select]: value, [search.fromField]: from, [search.toField]: to });
+      const today = todayPortalDate();
+      let fields = range(row.date ?? search.minDate, row.date ?? today);
       let rendered = await this.#searchHospitalLabs(listUrl, fields);
-      // Each matching row once, with the first page it was on. A test number takes the first; a date takes all.
-      const found = new Map<string, { row: RecordRow; page: number }>();
+      if (row.date && parseRecordGridHtml(rendered, source.id).length === 0) {
+        // Nobody has seen the real portal answer a one-day range: before saying there is nothing, ask a wider one.
+        const next = shiftPortalDate(row.date, 1);
+        fields = range(shiftPortalDate(row.date, -1), parsePortalDate(next)! > parsePortalDate(today)! ? row.date : next);
+        rendered = await this.#searchHospitalLabs(listUrl, fields);
+      }
+      const matches = (r: RecordRow) =>
+        (!row.testNumber || Object.values(r.fields).includes(row.testNumber)) &&
+        (!row.date || r.date === row.date) &&
+        (!row.section || Object.values(r.fields).includes(row.section));
+      // Matching rows by their cells. Rows of one page with different result links are different tests; a row seen
+      // again on another page is the same one (its link is new with every render, so links cannot say).
+      const found = new Map<string, { rows: RecordRow[]; page: number }>();
       let current = 1;
+      let unread = false;
       for (let pages = 1; ; pages++) {
+        const here = new Map<string, Map<string, RecordRow>>();
         for (const r of parseRecordGridHtml(rendered, source.id).filter(matches)) {
           const key = JSON.stringify(r.cells);
-          if (!found.has(key)) found.set(key, { row: r, page: current });
+          here.set(key, (here.get(key) ?? new Map<string, RecordRow>()).set(JSON.stringify(r.links ?? []), r));
         }
-        if ((!byDate && found.size) || pages >= LABS_LIST_MAX_PAGES) break;
+        for (const [key, byLink] of here) {
+          if (byLink.size > (found.get(key)?.rows.length ?? 0)) found.set(key, { rows: [...byLink.values()], page: current });
+        }
         const next = nextRecordPagerPage(rendered, source, current);
         if (next === undefined) break;
+        if (pages >= LABS_LIST_MAX_PAGES) {
+          unread = true;
+          break;
+        }
         rendered = await this.#hospitalLabsPage(listUrl, rendered, fields, next);
         current = next;
       }
-      if (byDate && found.size > 1) throw severalTests(byDate, [...found.values()].map((m) => m.row));
+      const tests = [...found.values()].flatMap((f) => f.rows);
+      if (tests.length > 1) throw severalTests(row, tests);
+      // A test on an unread page could match as well.
+      if (unread) {
+        throw new ParseError(
+          "TOO_MANY_TESTS",
+          `This hospital's list is longer than the ${LABS_LIST_MAX_PAGES} pages read, so another test may match too and none is opened. ${row.date ? "Check Clalit Online." : "Ask again with the test's date (date, or --date) as well."}`,
+        );
+      }
       const [first] = found.values();
-      let match: RecordRow | undefined = first?.row;
+      let match: RecordRow | undefined = first?.rows[0];
       if (first && first.page !== current) {
         // Its link died when a later page was rendered: search again and stop at its page.
         rendered = await this.#searchHospitalLabs(listUrl, fields);
         for (let page = 2; page <= first.page; page++) rendered = await this.#hospitalLabsPage(listUrl, rendered, fields, page);
-        const key = JSON.stringify(first.row.cells);
+        const key = JSON.stringify(match!.cells);
         match = parseRecordGridHtml(rendered, source.id).find((r) => JSON.stringify(r.cells) === key);
       }
       const fresh = match?.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
@@ -1011,6 +1045,10 @@ function parsePortalDate(value: string): number | undefined {
 function formatPortalDate(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCFullYear()}`;
+}
+
+function shiftPortalDate(date: string, days: number): string {
+  return formatPortalDate(parsePortalDate(date)! + days * 86_400_000);
 }
 
 /** Today in Israel: a server on UTC would otherwise end the range yesterday for the first hours of the day. */

@@ -381,7 +381,7 @@ export async function runCli(args: string[]): Promise<number> {
     case "hospital-lab-result": {
       const link = flag(rest, "link");
       if (!link && !(flag(rest, "hospital") && (flag(rest, "test") || flag(rest, "date")))) {
-        console.error("Usage: clalit-mcp hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--json]   (from a `records --source hospital_labs --json` row: its links, context.value and מספר הבדיקה)");
+        console.error("Usage: clalit-mcp hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--section NAME] [--json]   (from a `records --source hospital_labs --json` row: its links, context.value and מספר הבדיקה)");
         return 2;
       }
       const client = await requireClient();
@@ -393,6 +393,7 @@ export async function runCli(args: string[]): Promise<number> {
           ...(hospital ? { context: { select: "ctl00$ctl00$cphBody$bodyContent$LabsHistory1$ddlHospitalName", value: hospital } } : {}),
           testNumber: flag(rest, "test"),
           date: flag(rest, "date"),
+          section: flag(rest, "section"),
         });
         if (has(rest, "json")) console.log(JSON.stringify({ data }, null, 2));
         else {

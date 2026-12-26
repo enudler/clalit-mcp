@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ClalitClient, Truncation } from "@clalit/core";
-import { listLabsTool, listDocumentsTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
+import { getHospitalLabResultTool, hospitalLabLinkSchema, listLabsTool, listDocumentsTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
 
 interface Options {
   onTruncated?: (cut: Truncation) => void;
@@ -74,4 +74,16 @@ test("list_documents says a page was full and which hospitals could not be read,
   expect(Object.keys(answer).indexOf("incomplete")).toBeLessThan(Object.keys(answer).indexOf("data"));
   complete = true;
   expect(Object.keys(await call())).toEqual(["data", "guidance"]);
+});
+
+test("get_hospital_lab_result passes section on", async () => {
+  let asked: unknown;
+  const fake = {
+    getHospitalLabResult: async (row: unknown) => {
+      asked = row;
+      return {};
+    },
+  } as unknown as ClalitClient;
+  await withClient(fake, () => getHospitalLabResultTool(hospitalLabLinkSchema.parse({ hospital: "1", testNumber: "100", section: "Section B" })));
+  expect(asked).toMatchObject({ context: { value: "1" }, testNumber: "100", section: "Section B" });
 });

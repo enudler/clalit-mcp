@@ -103,10 +103,10 @@ export const COMMANDS: Record<string, Command> = {
     options: ["ref", "out"],
   },
   "hospital-lab-result": {
-    usage: "hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--json]",
+    usage: "hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--section NAME] [--json]",
     summary: "Read one hospital lab result page (from a hospital_labs row's link).",
-    description: "Fetches HospitalsLabTestDetails.aspx with the s/d/h query a `records --source hospital_labs` row carries in `links`, and reads it with the lab-detail parser: analytes, values, units, ranges, flags. The links the list hands out expire with that render of the list, so with --hospital (the row's context.value) and --test (its מספר הבדיקה) the hospital's search is replayed, the pager walked to the row, and its fresh link followed. With --date instead of --test, only that day is searched; when it has several tests none is opened and they are listed. A bare --link is tried as is.",
-    options: ["link", "hospital", "test", "date", "json"],
+    description: "Fetches HospitalsLabTestDetails.aspx with the s/d/h query a `records --source hospital_labs` row carries in `links`, and reads it with the lab-detail parser: analytes, values, units, ranges, flags. The links the list hands out expire with that render of the list, so with --hospital (the row's context.value) and --test (its מספר הבדיקה) the hospital's search is replayed, the pager walked to the row, and its fresh link followed. With --date only that day is searched (a slightly wider range when it comes back empty). --section (the row's תחום המעבדה) narrows further; when several tests match, none is opened and they are listed. A bare --link is tried as is.",
+    options: ["link", "hospital", "test", "date", "section", "json"],
     notes: "Links only from the member's own list; nothing is invented.",
   },
   export: {

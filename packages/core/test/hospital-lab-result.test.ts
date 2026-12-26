@@ -18,6 +18,8 @@ interface Row {
   date: string;
   section: string;
   number: string;
+  /** What the result link says beyond the number: two tests that read alike still have links of their own. */
+  id?: string;
 }
 const row = (number: string, section = "Section A", date = "05.03.2020"): Row => ({ date, section, number });
 
@@ -25,7 +27,7 @@ const row = (number: string, section = "Section A", date = "05.03.2020"): Row =>
  * A portal that searches by range, shows `size` rows per page and, like the real one, issues new result
  * links on every render: only a link of the latest render opens, an older one redirects.
  */
-function portal(rows: Row[], { size = 2, searchAnswer }: { size?: number; searchAnswer?: string } = {}) {
+function portal(rows: Row[], { size = 2, searchAnswer, emptyOneDay }: { size?: number; searchAnswer?: string; emptyOneDay?: boolean } = {}) {
   const searches: Array<{ from: string; to: string }> = [];
   const pages: number[] = [];
   const opened: string[] = [];
@@ -54,12 +56,12 @@ function portal(rows: Row[], { size = 2, searchAnswer }: { size?: number; search
       if (page === 1) searches.push({ from, to });
       pages.push(page);
       render++;
-      const found = rows.filter((r) => ms(r.date) >= ms(from) && ms(r.date) <= ms(to));
+      const found = emptyOneDay && from === to ? [] : rows.filter((r) => ms(r.date) >= ms(from) && ms(r.date) <= ms(to));
       const body = found
         .slice((page - 1) * size, page * size)
         .map(
           (r) =>
-            `<tr class="ClalitGridRow"><td>${r.date}</td><td>${r.section}</td><td>${r.number}</td><td><a href="HospitalsLabTestDetails.aspx?s=${r.number || "none"}&amp;d=${render}&amp;h=1">view</a></td></tr>`,
+            `<tr class="ClalitGridRow"><td>${r.date}</td><td>${r.section}</td><td>${r.number}</td><td><a href="HospitalsLabTestDetails.aspx?s=${r.number || "none"}&amp;d=${render}&amp;h=${r.id ?? "1"}">view</a></td></tr>`,
         )
         .join("");
       const next = page * size < found.length ? `<a href="javascript:__doPostBack('${source.pagerLinkPrefix}${page + 1}','')">${page + 1}</a>` : "";
@@ -71,6 +73,7 @@ function portal(rows: Row[], { size = 2, searchAnswer }: { size?: number; search
   return { get, searches, pages, opened, requests: () => requests };
 }
 
+const ids = (opened: string[]) => opened.map((u) => new URL(u, "https://e-services.clalit.co.il").searchParams.get("h"));
 const numbers = (opened: string[]) => opened.map((u) => new URL(u, "https://e-services.clalit.co.il").searchParams.get("s"));
 
 describe("a hospital lab result by date", () => {
@@ -107,7 +110,19 @@ describe("a hospital lab result by date", () => {
     expect(numbers(p.opened)).toEqual(["101"]);
   });
 
-  test("identical rows are one test", async () => {
+  test.each([
+    ["a shared number", "100"],
+    ["no number", ""],
+  ])("two rows of one page with %s and their own links are two tests", async (_name, number) => {
+    const p = portal([{ ...row(number), id: "a" }, { ...row(number), id: "b" }]);
+    await expect(p.get({ date: "05.03.2020" })).rejects.toMatchObject({
+      code: "SEVERAL_TESTS",
+      message: expect.stringMatching(/cannot be opened one at a time; `export` saves each of them\.$/),
+    });
+    expect(p.opened).toEqual([]);
+  });
+
+  test("a row repeated across pages is one test", async () => {
     const p = portal([row("100"), row("100")], { size: 1 });
     await p.get({ date: "05.03.2020" });
     expect(numbers(p.opened)).toEqual(["100"]);
@@ -116,19 +131,62 @@ describe("a hospital lab result by date", () => {
   test("a test without a number is listed as such", async () => {
     const p = portal([row("100"), row("", "Section B")]);
     await expect(p.get({ date: "05.03.2020" })).rejects.toMatchObject({
-      message: expect.stringMatching(/100 \(Section A\), no test number \(Section B\).*`export` reads every result/),
+      message: expect.stringMatching(/100 \(Section A\), no test number \(Section B\)\. Ask again with one test number.* or one section/),
     });
   });
 
-  test("a test number still works on a day with two tests, over the whole range", async () => {
+  test("a test number alone is looked for over the whole range", async () => {
     const p = portal([row("100"), row("101", "Section B")]);
-    await p.get({ testNumber: "101", date: "05.03.2020" });
+    await p.get({ testNumber: "101" });
     expect(p.searches[0]!.from).toBe(search.minDate);
     expect(numbers(p.opened)).toEqual(["101"]);
   });
 
-  test("a day without a test is DETAIL_NOT_FOUND", async () => {
-    await expect(portal([row("100")]).get({ date: "06.03.2020" })).rejects.toMatchObject({ code: "DETAIL_NOT_FOUND" });
+  test("a day without a test is DETAIL_NOT_FOUND, after the days around it were searched too", async () => {
+    const p = portal([row("100")]);
+    await expect(p.get({ date: "06.03.2020" })).rejects.toMatchObject({ code: "DETAIL_NOT_FOUND" });
+    expect(p.searches).toEqual([
+      { from: "06.03.2020", to: "06.03.2020" },
+      { from: "05.03.2020", to: "07.03.2020" },
+    ]);
+  });
+
+  test("when the one-day search returns nothing, a wider one is filtered by the date", async () => {
+    const p = portal([row("99", "Section A", "04.03.2020"), row("100"), row("101", "Section A", "06.03.2020")], { emptyOneDay: true, size: 1 });
+    await p.get({ date: "05.03.2020" });
+    expect(p.searches.slice(0, 2)).toEqual([
+      { from: "05.03.2020", to: "05.03.2020" },
+      { from: "04.03.2020", to: "06.03.2020" },
+    ]);
+    expect(numbers(p.opened)).toEqual(["100"]);
+  });
+
+  test.each([
+    ["on one page", 2],
+    ["on different pages", 1],
+  ])("a test number that matches two sections %s is refused, and a section picks one", async (_name, size) => {
+    const rows = [{ ...row("100", "Section A"), id: "a" }, { ...row("100", "Section B"), id: "b" }];
+    const p = portal(rows, { size });
+    await expect(p.get({ testNumber: "100" })).rejects.toMatchObject({
+      code: "SEVERAL_TESTS",
+      message: expect.stringContaining("05.03.2020 100 (Section A), 05.03.2020 100 (Section B). Ask again with one section (section, or --section)."),
+    });
+    expect(p.opened).toEqual([]);
+    await p.get({ testNumber: "100", section: "Section B" });
+    expect(ids(p.opened)).toEqual(["b"]);
+  });
+
+  test("a test number on two dates is refused, and a date picks one", async () => {
+    const p = portal([{ ...row("100"), id: "a" }, { ...row("100", "Section A", "06.03.2020"), id: "b" }]);
+    await expect(p.get({ testNumber: "100" })).rejects.toMatchObject({ message: expect.stringContaining("Ask again with its date (date, or --date).") });
+    await p.get({ testNumber: "100", date: "06.03.2020" });
+    expect(ids(p.opened)).toEqual(["b"]);
+  });
+
+  test("a list too long to read whole opens nothing by test number alone", async () => {
+    const p = portal([row("100"), ...Array.from({ length: 40 }, (_, i) => row(String(200 + i)))], { size: 1 });
+    await expect(p.get({ testNumber: "100" })).rejects.toMatchObject({ code: "TOO_MANY_TESTS" });
+    expect(p.opened).toEqual([]);
   });
 
   test("a date in another format is refused before any request", async () => {

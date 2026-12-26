@@ -207,14 +207,15 @@ export function createMcpServer(extra?: ExtraTools): Server {
       },
       {
         name: "get_hospital_lab_result",
-        description: "Read one hospital lab result page using a hospital_labs row's link from list_records (analytes, values, units, ranges, flags). By hospital and date, it refuses when that date has several tests and lists them: ask again with testNumber.",
+        description: "Read one hospital lab result page using a hospital_labs row's link from list_records (analytes, values, units, ranges, flags). By hospital with testNumber or date, it opens a result only when exactly one test matches; otherwise it lists them: ask again with testNumber, section or date.",
         inputSchema: {
           type: "object",
           properties: {
             link: { type: "string", description: "One of the row's `links`, passed as it is; it expires with the list's render." },
             hospital: { type: "string", description: "The row's context.value (hospital option): with testNumber or date, the search is replayed and the row's fresh link followed." },
             testNumber: { type: "string", description: "The row's מספר הבדיקה." },
-            date: { type: "string", description: "The row's date (dd.MM.yyyy), when there is no test number." },
+            date: { type: "string", description: "The row's date (dd.MM.yyyy): when there is no test number, or to tell apart tests that share one." },
+            section: { type: "string", description: "The row's תחום המעבדה: tells apart tests of one date or test number." },
           },
         },
       },

@@ -17,7 +17,7 @@ Every tool except `list_family_members` and the three `clalit_*` tools takes an 
 9. `get_document`: required `ref` from `list_documents`; returns a base64 PDF
 10. `list_records`: required `source` (`diagnoses`, `sensitivities`, `chronic_medications`, `medicines_purchased`, `medication_approvals`, `imaging_clinics`, `imaging_hospitals`, `imaging_external`, `hospital_visits`, `hospital_labs`, `referrals`, `appointments`, `recommendations`, `vaccinations`, `blood_type`), optional `fromDate` / `toDate`; rows keyed by the portal's Hebrew headers (the API-backed sources by the portal's field names)
 11. `get_record_document`: required `ref` from `list_records` (imaging reports, referrals); returns a base64 PDF
-12. `get_hospital_lab_result`: one of a `hospital_labs` row's `links` as `link`, or the row's `hospital` (its `context.value`) with `testNumber` or `date`; the draw's analytes. By `date`, a day with several tests is refused (`SEVERAL_TESTS`) and the message lists their numbers
+12. `get_hospital_lab_result`: one of a `hospital_labs` row's `links` as `link`, or the row's `hospital` (its `context.value`) with `testNumber` or `date`, and optionally `section`; the draw's analytes. When several tests match what was given, none is opened (`SEVERAL_TESTS`) and the message lists them
 13. `clalit_login`: the sign-in link, or the status when already signed in
 14. `clalit_session_status`: `state` (`signed_in`, `signed_out`, `expired`), `signedInAt`, `endsAt`, `lastCheckedAt`, `lastError`, and `signInUrl` when not signed in
 15. `clalit_logout`: forgets the saved session

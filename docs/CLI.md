@@ -13,7 +13,7 @@ npx tsx packages/cli/src/main.ts lab-order --ref TOKEN --json
 npx tsx packages/cli/src/main.ts documents --source (visit_summaries|hospital_summaries|medical_approvals|form17) [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--json]
 npx tsx packages/cli/src/main.ts document --ref TOKEN --out FILE
 npx tsx packages/cli/src/main.ts records --source (diagnoses|sensitivities|chronic_medications|medicines_purchased|medication_approvals|imaging_clinics|imaging_hospitals|imaging_external|hospital_visits|hospital_labs|referrals|appointments|recommendations|vaccinations|blood_type) [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--json]
-npx tsx packages/cli/src/main.ts hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--json]
+npx tsx packages/cli/src/main.ts hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--section NAME] [--json]
 npx tsx packages/cli/src/main.ts record-document --ref TOKEN --out FILE
 npx tsx packages/cli/src/main.ts export [--out DIR] [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--no-documents] [--current-only]
 npx tsx packages/cli/src/main.ts refresh-session
@@ -27,13 +27,13 @@ npx tsx packages/cli/src/main.ts mcp
 
 `documents` and `records` also say `truncated: true`, with `fullPage: true`, `fullDays` (not for `form17`) and `advice`, when a single day (or `form17`) fills the portal's 10-row page and more rows may be hidden.
 
-`hospital-lab-result --date` fails with `SEVERAL_TESTS`, listing the test numbers, when the day has several tests; ask again with `--test`.
+`hospital-lab-result` opens a result only when exactly one test matches `--test`, `--date` and `--section`; several fail with `SEVERAL_TESTS`, listing them.
 
 When `documents` (`hospital_summaries`) or `records` searches per hospital and some hospitals answer with Clalit's temporary fault, `--json` says `incomplete: true` with `failedHospitals` and `failedHospitalsAdvice` (without `--json`, the advice goes to stderr), and the exit code stays `0`. Such a list is not complete, and an empty one is not "no records". When every hospital fails, it is an error; it is also one, and the other hospitals are not asked, when the first 3 in the menu fail before any has answered.
 
 Exit codes: `0` success, `1` operation failure, `2` usage, `3` login / Imperva block.
 
-`export` writes `clalit-export-<today>/` (Israel's calendar; `clalit-export-<member>-<today>/` with `--member`, and its README names the member) with `labs/`, `prescriptions/`, `lab-orders/`, `documents/<source>/` and `records/<source>/` (a `list.json` and, where the portal offers PDFs, `files/*.pdf` per source; `hospital_labs/details/` holds each draw's results) and the
+`export` writes `clalit-export-<today>/` (Israel's calendar; `clalit-export-<member>-<today>/` with `--member`, and its README names the member) with `labs/`, `prescriptions/`, `lab-orders/`, `documents/<source>/` and `records/<source>/` (a `list.json` and, where the portal offers PDFs, `files/*.pdf` per source; `hospital_labs/details/` holds each draw's results; when two share a name, such as two tests without a number on one day in one section, the second file's name ends in a hash of its content, and results without a test number are read again on each run to find that out) and the
 root files `README.md` (the export's data dictionary, for an assistant), `export-errors.json`, `CLAUDE.md`, `AGENTS.md`.
 Requests are paced 300 ms apart; a failed item is filed and the export continues (a result the portal has no PDF for is
 skipped, not filed: its detail says `hasDocument: false`); an ended session stops it with
