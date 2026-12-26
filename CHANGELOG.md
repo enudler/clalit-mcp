@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-25
+## 2026-12-26
 
 - **Lab results: no wrong high/low flags**: `1,234` is no longer read as 1.234. A comma is read as thousands only when the row shows it (a result or limit of 100 or more, and no decimal comma); a number that stays ambiguous, such as a `1,023` specific gravity, keeps its text in `result` with no `value` and no flag. Ranges with only a maximum or only a minimum are now shown (`≤5`, `≥3`) and flagged. Export folders made earlier keep their old detail files: export into a new folder to get corrected values.
 - **Lab results: a failed page is an error, not an empty result**: a sign-in page, Clalit's temporary fault or a page that is not recognised (`LAB_DETAIL_SHAPE`) used to come back with no analytes. The PDF can still be downloaded from an unrecognised page that offers one, and an export does so.
