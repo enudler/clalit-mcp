@@ -131,26 +131,36 @@ function saysNoPrescriptions(html: string): boolean {
 }
 
 /**
+ * The live portal draws one medicine as sibling nodes sharing an id prefix (a link with the data-* attributes,
+ * and a details panel without them). A node without such an id counts alone.
+ */
+function medicineKey(id: string | undefined, index: number): string {
+  return /^.*?rptMedicine_ctl\d+(?=_|$)/i.exec(id ?? "")?.[0] ?? `node ${index}`;
+}
+
+/**
  * Parse PatientPrescriptionsex.aspx HTML into own prescription rows.
  * Uses rptPatientPrescriptions → nested rptMedicine with data-* attrs only.
  */
 export function parsePrescriptionsListHtml(html: string, options: ListParseOptions = {}): PrescriptionListItem[] {
   const $ = cheerio.load(html);
 
-  // Every medicine panel, and every node carrying a prescription number: each must yield a medicine.
+  // Every medicine panel, and every node carrying a prescription number: each medicine must be read from one of its nodes.
   const nodes = $("[id$='pnlMedicalDetails'], [data-prescription]").toArray();
-  let read = 0;
+  const keys = nodes.map((el, i) => medicineKey($(el).attr("id"), i));
+  const read = new Set<string>();
   const done = (items: PrescriptionListItem[]) => {
     if (items.length === 0) assertNotFailedPage(html);
     const page = options.page ?? 1;
-    const unread = nodes.length - read;
+    const medicines = new Set(keys).size;
+    const unread = medicines - read.size;
     const confirmed = items.length === 0 && saysNoPrescriptions(html);
     if (items.length === 0 && !confirmed && unread === 0 && page === 1) {
       throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `PRESCRIPTIONS_LIST_SHAPE: Prescriptions list repeaters not found. ${NOTHING_READ}`);
     }
     const outcome = checkList({
       rows: items.length,
-      unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: nodes.length, kind: "prescription medicine" }],
+      unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: medicines, kind: "prescription medicine" }],
       confirmed,
       page,
     });
@@ -160,7 +170,7 @@ export function parsePrescriptionsListHtml(html: string, options: ListParseOptio
 
   const byRx = new Map<string, PrescriptionListItem>();
 
-  for (const el of nodes) {
+  for (const [index, el] of nodes.entries()) {
     const node = $(el);
     const prescriptionNo = attrOpaque(node.attr("data-prescription"));
     const medicineId =
@@ -174,7 +184,7 @@ export function parsePrescriptionsListHtml(html: string, options: ListParseOptio
     );
 
     if (!prescriptionNo || !medicineId || !medicineFormName || !medicineStartDate) continue;
-    read++;
+    read.add(keys[index]!);
 
     const localName = extractMedicineDisplayName($, node);
 
