@@ -3,7 +3,7 @@ import { parseDocumentsListHtml } from "../src/documents/index.js";
 import { parseLabsListHtml } from "../src/labs/list.js";
 import { checkList, hasPageLink, listError, saysNoResults, type ListRule } from "../src/list-check.js";
 import { parsePrescriptionsListHtml } from "../src/prescriptions/list.js";
-import { parseApiJson, parseAppointmentsHtml, parseRecommendationsHtml } from "../src/records/pages.js";
+import { parseApiJson, parseRecommendationsHtml } from "../src/records/pages.js";
 import { parseRecordGridHtml, parseReferralsHtml } from "../src/records/parse.js";
 
 // Every page here is made up.
@@ -143,7 +143,6 @@ describe("the portal's nothing-found mark", () => {
     ["record grid", (html, onOutcome) => parseRecordGridHtml(html, "diagnoses", { onOutcome })],
     ["document list", (html, onOutcome) => parseDocumentsListHtml(html, "form17", { onOutcome })],
     ["referrals list", (html, onOutcome) => parseReferralsHtml(html, { onOutcome })],
-    ["appointments list", (html, onOutcome) => parseAppointmentsHtml(html, { onOutcome })],
     ["recommendations list", (html, onOutcome) => parseRecommendationsHtml(html, { onOutcome })],
   ];
 

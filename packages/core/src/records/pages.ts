@@ -26,13 +26,13 @@ function decodeEntities(raw: string): string {
     .replace(/&amp;/g, "&");
 }
 
-/** The shared check for a page of its own shape. */
-function checked(html: string, rows: RecordRow[], unread: number, total: number, kind: UnreadKind, options: ListParseOptions): RecordRow[] {
+/** The shared check for a page of its own shape. `noneMarked`: the page's own mark says this list is empty. */
+function checked(html: string, rows: RecordRow[], unread: number, total: number, kind: UnreadKind, options: ListParseOptions, noneMarked: (html: string) => boolean): RecordRow[] {
   if (rows.length === 0) assertNotFailedPage(html);
   const outcome = checkList({
     rows: rows.length,
     unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: total, kind }],
-    confirmed: rows.length === 0 && saysNoResults(html),
+    confirmed: rows.length === 0 && noneMarked(html),
   });
   options.onOutcome?.(outcome);
   return rows;
@@ -66,7 +66,8 @@ export function parseAppointmentsHtml(html: string, options: ListParseOptions = 
   }
   // Calls pass quoted arguments; the function's own definition names them bare.
   const calls = [...html.matchAll(/PopUpVisit\(\s*(?:['"]|&#39;|&quot;)/g)].length;
-  return checked(html, rows, Math.max(0, calls - matched), calls, "visit link", options);
+  // The home page holds other lists too, so a "nothing found" box there says nothing about visits.
+  return checked(html, rows, Math.max(0, calls - matched), calls, "visit link", options, () => false);
 }
 
 /**
@@ -106,7 +107,7 @@ export function parseRecommendationsHtml(html: string, options: ListParseOptions
       .toArray()
       .filter((h) => $(h).find("[id$='_ShowMeasure']").length === 0),
   ).size;
-  return checked(html, rows, unknown, unknown + rows.length, "recommendation", options);
+  return checked(html, rows, unknown, unknown + rows.length, "recommendation", options, saysNoResults);
 }
 
 /** `/Date(1700000000000)/`, ISO, or `dd.MM.yyyy` → the portal's `dd.MM.yyyy`; anything else as given. */

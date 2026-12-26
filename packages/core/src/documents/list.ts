@@ -106,7 +106,7 @@ export function parseDocumentsListHtml(html: string, sourceId: string, options: 
   const handled = new Set<AnyNode>();
   let dataRows = 0;
   let unreadable = 0;
-  // Rows of a Clalit grid without `th` that may as well be its headings.
+  // Rows of a grid without `th` that may as well be its headings.
   let headingless = 0;
 
   const add = (a: AnyNode, ref: DocumentRef) => {
@@ -142,7 +142,7 @@ export function parseDocumentsListHtml(html: string, sourceId: string, options: 
         unreadable++;
         continue;
       }
-      if (headings.length === 0 && !hasRowClass($, el) && clalit.has($(el).closest("table")[0] as AnyNode)) {
+      if (headings.length === 0 && !hasRowClass($, el)) {
         headingless++;
         continue;
       }

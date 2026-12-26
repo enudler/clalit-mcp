@@ -200,6 +200,15 @@ describe("pages of their own shape", () => {
     expect(rows[1]!.fields).not.toHaveProperty("רופא/ה");
   });
 
+  test.each([
+    `<div class="NoResultsWrapper"><span>לא נמצאו תוצאות להצגה.</span></div>`,
+    `<div class="NoDataFound">אין נתונים</div>`,
+  ])("appointments: a box elsewhere on the home page (%s) does not confirm there are none", (box) => {
+    const outcomes: string[] = [];
+    expect(parseAppointmentsHtml(box, { onOutcome: (o) => outcomes.push(o) })).toEqual([]);
+    expect(outcomes).toEqual(["unconfirmed-empty"]);
+  });
+
   test("recommendations: title, text and the updated date of each Measures panel", () => {
     const html = `<h2 aria-controls="ctl00_pnlContent"><a><span id="ctl00_ShowMeasure">המלצה רפואית בשבילך: חיסון נגד דלקת ריאות</span></a></h2>
 <div id="ctl00_pnlContent"><p>אנחנו ממליצים לך להתחסן.<br>למה חשוב?<br>כי כן.</p><span><p>המלצה זו מעודכנת לתאריך&nbsp;<b>30.10.2026</b>. אם חוסנת בינתיים אנא עדכן את הרופא שלך.</p></span></div>`;

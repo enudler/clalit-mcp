@@ -40,6 +40,14 @@ describe("document sources", () => {
     }
   });
 
+  test.each([
+    ["alone", ""],
+    ["beside an action row", '<tr><td>01.02.2025</td><td><a data-actionurl="/OnlineWeb/api/Form17/DoesPdfExists?id=1">v</a></td></tr>'],
+  ])("a td heading row in a table without th and without the Clalit classes is an error, %s", (_, row) => {
+    const html = `<table><tr><td>MARK</td><td>MARK<a data-actionurl=""></a></td></tr>${row}</table>`;
+    expect(() => parseDocumentsListHtml(html, "form17")).toThrow(expect.objectContaining({ code: "LIST_HEADINGS_MISSING", message: expect.not.stringContaining("MARK") }));
+  });
+
   test("refuses refs outside the portal API or for unknown sources", () => {
     expect(() =>
       decodeDocumentRef(encodeDocumentRef({ source: "visit_summaries", actionUrl: "https://evil.example/x" })),
