@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, failedHospitalFields, truncationFields, type ClalitClient, type ClalitGateway, type FailedHospital, type Truncation } from "@clalit/core";
+import { connect, ALL_RECORD_SOURCES, DOCUMENT_SOURCE_IDS, DOCUMENT_SOURCES, RECORD_SOURCE_IDS, expiredFields, failedHospitalFields, truncationFields, unconfirmedFields, type ClalitClient, type ClalitGateway, type FailedHospital, type Truncation } from "@clalit/core";
 import { loadSession } from "@clalit/cli/store";
 import { z } from "zod";
 
@@ -135,13 +135,16 @@ export const labOrderRefSchema = z.object({
 export async function listLabsTool(args: z.infer<typeof listLabsSchema>) {
   const client = await getClient();
   let cut: Truncation | undefined;
+  let unconfirmed = false;
   const data = await client.listLabs({
     fromDate: args.fromDate,
     toDate: args.toDate,
     onTruncated: (c) => { cut = c; },
+    onUnconfirmedEmpty: () => { unconfirmed = true; },
   });
   return {
     ...truncationFields(cut),
+    ...unconfirmedFields(unconfirmed),
     data: data.map((row) => ({
       date: row.date,
       name: row.name,
@@ -203,6 +206,7 @@ export async function listPrescriptionsTool(args: z.infer<typeof listPrescriptio
   });
   return {
     ...truncationFields(cut, "prescriptions"),
+    ...expiredFields(args.includeExpired),
     data: data.map((row) => ({
       prescriptionNo: row.prescriptionNo,
       prescriptionDisplayNo: row.prescriptionDisplayNo,
@@ -247,8 +251,12 @@ export async function getPrescriptionIssueStatusTool(
 
 export async function listLabOrdersTool() {
   const client = await getClient();
-  const data = await client.listLabOrders();
+  let cut: Truncation | undefined;
+  let unconfirmed = false;
+  const data = await client.listLabOrders({ onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { unconfirmed = true; } });
   return {
+    ...truncationFields(cut),
+    ...unconfirmedFields(unconfirmed),
     data: data.map((row) => ({
       issuanceDate: row.issuanceDate,
       referer: row.referer,
@@ -297,16 +305,19 @@ export async function listDocumentsTool(args: z.infer<typeof listDocumentsSchema
   const client = await getClient();
   let cut: Truncation | undefined;
   let failed: FailedHospital[] | undefined;
-  const data = await client.listDocuments(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+  let unconfirmed = false;
+  const data = await client.listDocuments(args.source, { fromDate: args.fromDate, toDate: args.toDate, onUnconfirmedEmpty: () => { unconfirmed = true; }, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
   return {
     ...truncationFields(cut),
     ...failedHospitalFields(failed),
+    ...unconfirmedFields(unconfirmed),
     data: data.map((row) => ({
       source: row.source,
       date: row.date,
       details: row.details,
-      ref: row.refToken,
-      next: [{ tool: "get_document", arguments: { ref: row.refToken } }],
+      ...(row.noDocument
+        ? { noDocument: true }
+        : { ref: row.refToken, next: [{ tool: "get_document", arguments: { ref: row.refToken } }] }),
     })),
     guidance:
       "Documents of the member the call names. Preserve Hebrew labels and dates. Do not invent refs.",
@@ -344,10 +355,12 @@ export async function listRecordsTool(args: z.infer<typeof listRecordsSchema>) {
   const client = await getClient();
   let cut: Truncation | undefined;
   let failed: FailedHospital[] | undefined;
-  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+  let unconfirmed = false;
+  const data = await client.listRecords(args.source, { fromDate: args.fromDate, toDate: args.toDate, onUnconfirmedEmpty: () => { unconfirmed = true; }, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
   return {
     ...truncationFields(cut),
     ...failedHospitalFields(failed),
+    ...unconfirmedFields(unconfirmed),
     data: data.map((row) => ({
       source: row.source,
       date: row.date,

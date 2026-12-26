@@ -13,6 +13,8 @@ import {
   ReauthenticationRequired,
   truncationFields,
   failedHospitalFields,
+  unconfirmedFields,
+  expiredFields,
   type FailedHospital,
   cutSummary,
   listKind,
@@ -112,12 +114,15 @@ export async function runCli(args: string[]): Promise<number> {
       if (!client) return 3;
       try {
         let cut: Truncation | undefined;
+        let unconfirmed = false;
         const data = await client.listLabs({
+          onUnconfirmedEmpty: () => { unconfirmed = true; },
           fromDate: flag(rest, "from"),
           toDate: flag(rest, "to"),
           onTruncated: (c) => { cut = c; },
         });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), data }, null, 2));
+        if (unconfirmed) console.error(unconfirmedFields(true).emptyAdvice);
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...unconfirmedFields(unconfirmed), data }, null, 2));
         else {
           for (const row of data) {
             const token = row.refToken ?? "";
@@ -195,7 +200,9 @@ export async function runCli(args: string[]): Promise<number> {
           includeExpired: has(rest, "include-expired"),
           onTruncated: (c) => { cut = c; },
         });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut, "prescriptions"), data }, null, 2));
+        const expired = expiredFields(has(rest, "include-expired"));
+        if (expired.expiredAdvice) console.error(expired.expiredAdvice);
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut, "prescriptions"), ...expired, data }, null, 2));
         else {
           for (const row of data) {
             const meds = row.medicines
@@ -247,8 +254,11 @@ export async function runCli(args: string[]): Promise<number> {
       const client = await requireClient();
       if (!client) return 3;
       try {
-        const data = await client.listLabOrders();
-        if (has(rest, "json")) console.log(JSON.stringify({ data }, null, 2));
+        let cut: Truncation | undefined;
+        let unconfirmed = false;
+        const data = await client.listLabOrders({ onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { unconfirmed = true; } });
+        if (unconfirmed) console.error(unconfirmedFields(true).emptyAdvice);
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...unconfirmedFields(unconfirmed), data }, null, 2));
         else {
           for (const row of data) {
             const token = row.refToken ?? "";
@@ -256,6 +266,7 @@ export async function runCli(args: string[]): Promise<number> {
               `${row.issuanceDate ?? ""}\t${row.referer ?? ""}\t${row.validTo ?? ""}\t${row.section ?? ""}\t${token}`,
             );
           }
+          if (cut) console.error(truncationFields(cut).advice);
         }
         return 0;
       } catch (err) {
@@ -301,10 +312,14 @@ export async function runCli(args: string[]): Promise<number> {
       try {
         let cut: Truncation | undefined;
         let failed: FailedHospital[] | undefined;
-        const data = await client.listDocuments(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), data }, null, 2));
+        let unconfirmed = false;
+        const data = await client.listDocuments(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onUnconfirmedEmpty: () => { unconfirmed = true; }, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        if (unconfirmed) console.error(unconfirmedFields(true).emptyAdvice);
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), ...unconfirmedFields(unconfirmed), data }, null, 2));
         else {
-          for (const row of data) console.log(`${row.date ?? ""}\t${row.details.join("\t")}\t${row.refToken}`);
+          for (const row of data) console.log(`${row.date ?? ""}\t${row.details.join("\t")}\t${row.refToken ?? "(no PDF)"}`);
+          const noPdf = data.filter((row) => row.noDocument).length;
+          if (noPdf) console.error(`${noPdf} documents have no PDF here; check Clalit Online.`);
           if (cut) console.error(truncationFields(cut).advice);
           if (failed) console.error(failedHospitalFields(failed).failedHospitalsAdvice);
         }
@@ -345,8 +360,10 @@ export async function runCli(args: string[]): Promise<number> {
       try {
         let cut: Truncation | undefined;
         let failed: FailedHospital[] | undefined;
-        const data = await client.listRecords(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
-        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), data }, null, 2));
+        let unconfirmed = false;
+        const data = await client.listRecords(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onUnconfirmedEmpty: () => { unconfirmed = true; }, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        if (unconfirmed) console.error(unconfirmedFields(true).emptyAdvice);
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), ...unconfirmedFields(unconfirmed), data }, null, 2));
         else {
           for (const row of data) console.log([...row.cells, row.refToken ?? ""].join("\t"));
           if (cut) console.error(truncationFields(cut).advice);
@@ -430,6 +447,7 @@ export async function runCli(args: string[]): Promise<number> {
         for (const t of report.truncated) {
           console.log(`  not complete: ${t.where}: ${cutSummary(t, listKind(t.where))} (see README.md)`);
         }
+        for (const where of report.unconfirmed) console.error(`  ${where}: ${unconfirmedFields(true).emptyAdvice}`);
         for (const p of report.problems) console.log(`  problem: ${p.where}: ${p.what}`);
         console.log(`${report.problems.length ? report.problems.length + " problems; " : ""}export in ${dir}`);
         return report.stopped ? 3 : 0;

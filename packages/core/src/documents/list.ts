@@ -1,8 +1,10 @@
 import * as cheerio from "cheerio";
+import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
 import { ParseError } from "../errors.js";
+import { checkList, clalitGrids, gridHeadings, isActionsCell, isDataRow, type ListParseOptions } from "../list-check.js";
 import { openRef, signRef } from "../ref-signing.js";
-import { assertNotFailedPage } from "../webforms.js";
+import { assertNotFailedPage, isHidden } from "../webforms.js";
 import { documentSource } from "./sources.js";
 import type { DocumentListItem, DocumentRef } from "./types.js";
 
@@ -60,44 +62,90 @@ export function decodeDocumentRef(token: string): DocumentRef {
   }
 }
 
+/** The anchor's action as a ref, when it is the portal's own. */
+function actionRef($: cheerio.CheerioAPI, a: AnyNode, sourceId: string): DocumentRef | undefined {
+  const actionUrl = portalPath($(a).attr("data-actionurl")?.trim() ?? "");
+  const actionData = $(a).attr("data-actiondata")?.trim() || undefined;
+  if (!ACTION_URL_RE.test(actionUrl) || (actionData && !isActionData(actionData))) return undefined;
+  return { source: sourceId, actionUrl, ...(actionData ? { actionData } : {}) };
+}
+
+/** A row's date and other cells as shown, the actions left out. */
+function rowContent($: cheerio.CheerioAPI, cells: AnyNode[]): { date?: string; details: string[] } {
+  const texts = cells.map((td) => cleanText($(td).text())).filter(Boolean);
+  const date = texts.find((c) => DATE_RE.test(c));
+  // Some grids use dd/MM/yyyy; report the portal's dd.MM.yyyy throughout.
+  return { ...(date ? { date: DATE_RE.exec(date)!.slice(1).join(".") } : {}), details: texts.filter((c) => c !== date) };
+}
+
 /**
- * Parse grid rows whose action button carries `data-actionurl`. The date is
- * the first dd.MM.yyyy cell; the other cells are kept as shown.
+ * Parse a document grid. A row whose action button carries `data-actionurl` is a
+ * document with a ref; a data row without one is listed with `noDocument`. The
+ * date is the first dd.MM.yyyy cell; the other cells are kept as shown.
  */
-export function parseDocumentsListHtml(html: string, sourceId: string): DocumentListItem[] {
+export function parseDocumentsListHtml(html: string, sourceId: string, options: ListParseOptions = {}): DocumentListItem[] {
   const $ = cheerio.load(html);
   const items: DocumentListItem[] = [];
   const seen = new Set<string>();
+  const clalit = new Set(clalitGrids($));
+  const grids = new Set(clalit);
+  for (const a of $("a[data-actionurl]").toArray()) {
+    const table = $(a).closest("table")[0];
+    if (table) grids.add(table);
+  }
+  const inGrid = (tr: AnyNode, of: Set<AnyNode>) => of.has($(tr).closest("table")[0] as AnyNode);
+  const handled = new Set<AnyNode>();
+  let dataRows = 0;
+  let unreadable = 0;
 
-  $("a[data-actionurl]").each((_, a) => {
-    const actionUrl = portalPath($(a).attr("data-actionurl")?.trim() ?? "");
-    const actionData = $(a).attr("data-actiondata")?.trim() || undefined;
-    if (!ACTION_URL_RE.test(actionUrl) || (actionData && !isActionData(actionData))) return;
+  const add = (a: AnyNode, ref: DocumentRef) => {
     // View and print buttons share a row's action; keep one per document.
-    const key = `${actionUrl}|${actionData ?? ""}`;
+    const key = `${ref.actionUrl}|${ref.actionData ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
+    const cells = $(a).closest("tr").find("td").not(".ClalitGridActions").toArray();
+    items.push({ source: sourceId, ...rowContent($, cells), ref, refToken: encodeDocumentRef(ref) });
+  };
 
-    const cells = $(a)
-      .closest("tr")
-      .find("td")
-      .not(".ClalitGridActions")
-      .map((_, td) => cleanText($(td).text()))
-      .get()
-      .filter(Boolean);
-    const date = cells.find((c) => DATE_RE.test(c));
-    const ref: DocumentRef = { source: sourceId, actionUrl, ...(actionData ? { actionData } : {}) };
-    items.push({
-      source: sourceId,
-      // Some grids use dd/MM/yyyy; report the portal's dd.MM.yyyy throughout.
-      ...(date ? { date: DATE_RE.exec(date)!.slice(1).join(".") } : {}),
-      details: cells.filter((c) => c !== date),
-      ref,
-      refToken: encodeDocumentRef(ref),
+  for (const el of $("tr, a[data-actionurl]").toArray()) {
+    if (!$(el).is("tr")) {
+      const ref = handled.has(el) ? undefined : actionRef($, el, sourceId);
+      if (ref) add(el, ref);
+      continue;
+    }
+    // A table nested in a grid row belongs to that row.
+    if (!inGrid(el, grids) || $(el).parents("tr").toArray().some((tr) => inGrid(tr, clalit))) continue;
+    const anchors = $(el).find("a[data-actionurl]").toArray();
+    const valid = anchors.flatMap((a) => {
+      const ref = actionRef($, a, sourceId);
+      return ref ? [{ a, ref }] : [];
     });
-  });
+    for (const a of anchors) handled.add(a);
+    const headings = gridHeadings($, $(el).closest("table")[0]!);
+    const data = isDataRow($, el, headings);
+    if (data || valid.length) dataRows++;
+    if (valid.length) {
+      for (const { a, ref } of valid) add(a, ref);
+    } else if (data) {
+      if (anchors.some((a) => $(a).attr("data-actionurl")?.trim())) {
+        unreadable++;
+        continue;
+      }
+      const cells = $(el)
+        .children("td")
+        .toArray()
+        .filter((td, i) => !isActionsCell($, td, headings[i]) && !isHidden($, td));
+      items.push({ source: sourceId, ...rowContent($, cells), noDocument: true });
+    }
+  }
 
-  if (items.length === 0) assertNotFailedPage(html);
+  if (items.every((i) => i.noDocument)) assertNotFailedPage(html);
+  const outcome = checkList({
+    rows: items.length,
+    unread: [{ code: "LIST_ACTION_UNREADABLE", count: unreadable, of: dataRows }],
+    ...(options.page ? { page: options.page } : {}),
+  });
+  options.onOutcome?.(outcome);
   return items;
 }
 

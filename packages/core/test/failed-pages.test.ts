@@ -143,7 +143,7 @@ describe.each(SOURCES)("$name", ({ name, list, select, empty, chrome = "" }) => 
 describe("a failure partway through a list gives no partial rows", () => {
   const row = (date: string) =>
     `<tr class="ClalitGridRow"><td>${date}</td><td><a data-actionurl="/OnlineWeb/api/Rentgen/GetPDFDocument/${date.replace(/\./g, "")}/1">v</a></td></tr>`;
-  const grid = (content: string) => `<table><tr><th>תאריך</th></tr>${content}</table>`;
+  const grid = (content: string) => `<table id="x_MedicineSearchCustomGrid"><tr><th>תאריך</th></tr>${content}</table>`;
   const FAULT_PAGE: Answer = { body: framed(`<p>${FAULT}</p>`) };
 
   test("the search after a good page fails", async () => {
@@ -158,7 +158,7 @@ describe("a failure partway through a list gives no partial rows", () => {
     {
       name: "labs",
       page: framed(
-        `<table id="gvTestListInDateRange"><tr><td>01.02.2026</td><td><a href="/OnlineWeb/Services/Labs/LabTestDetails.aspx?s=a&amp;d=b&amp;ls=c">בדיקה</a></td></tr></table><a id="x_gvTestListInDateRange_PagerLink-2">2</a>`,
+        `<table id="gvTestListInDateRange"><tr><th>תאריך</th><th>שם</th></tr><tr><td>01.02.2026</td><td><a href="/OnlineWeb/Services/Labs/LabTestDetails.aspx?s=a&amp;d=b&amp;ls=c">בדיקה</a></td></tr></table><a id="x_gvTestListInDateRange_PagerLink-2">2</a>`,
       ),
       list: (r: ClalitReaders) => r.listLabs(),
     },

@@ -12,6 +12,8 @@ export interface Truncation {
   fullPage?: true;
   /** The single days (dd.MM.yyyy) that filled a page. Omitted for a list that is not searched by date. */
   fullDays?: string[];
+  /** The page links to further pages that are not read for this list. */
+  morePages?: true;
 }
 
 /** A date at the start of a string (`dd.MM.yyyy` or `dd/MM/yyyy`) as a sortable number and in the portal's form. */
@@ -62,19 +64,29 @@ export function cutNote(date: string | undefined, list?: "prescriptions"): strin
 
 /** One line for a log: why the list is not, or may not be, complete. */
 export function cutSummary(cut: Truncation, list?: "prescriptions"): string {
+  if (cut.morePages) {
+    const rest: Truncation = { ...cut };
+    delete rest.morePages;
+    const links = "may be more: the page links to further pages that are not read";
+    return rest.fullPage ? `${cutSummary(rest, list)}; ${links}` : links;
+  }
   if (cut.fullPage) return `may be more: a full page of ${DOCUMENT_PAGE_ROWS} rows${cut.fullDays ? ` on ${cut.fullDays.join(", ")}` : ""}`;
   const note = cutNote(cut.oldestDateRead, list);
   return `stopped at the page limit${note ? `, ${note}` : ""}`;
 }
 
 /** `{}` when not cut; otherwise the fields a caller adds to its answer. */
-export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; fullPage?: true; fullDays?: string[]; advice?: string } {
+export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; fullPage?: true; fullDays?: string[]; morePages?: true; advice?: string } {
   if (!cut) return {};
+  if (cut.morePages && !cut.fullPage) {
+    return { truncated: true, morePages: true, advice: "May be more: the page links to further pages that are not read for this list. Check Clalit Online." };
+  }
   if (cut.fullPage) {
     const what = cut.fullDays ? `the search for ${cut.fullDays.join(", ")}` : "this list";
     return {
       truncated: true,
       fullPage: true,
+      ...(cut.morePages ? { morePages: true as const } : {}),
       ...(cut.fullDays ? { fullDays: cut.fullDays } : {}),
       advice: `May be more: the portal shows at most ${DOCUMENT_PAGE_ROWS} rows per search, and ${what} filled them. Any further rows cannot be read here, and a narrower range will not help; check Clalit Online.`,
     };
@@ -93,13 +105,33 @@ export function truncationFields(cut: Truncation | undefined, list?: "prescripti
   };
 }
 
+/** `{}` unless the list is empty without anything known saying so. */
+export function unconfirmedFields(unconfirmed: boolean): { emptyUnconfirmed?: true; emptyAdvice?: string } {
+  if (!unconfirmed) return {};
+  return {
+    emptyUnconfirmed: true,
+    emptyAdvice: "No rows were found, and no 'no results' mark that is known. This does not mean there are none; check Clalit Online.",
+  };
+}
+
+/** `{}` when expired prescriptions were asked for; otherwise what was left out and how to ask for it. */
+export function expiredFields(includeExpired: boolean | undefined): { expiredLeftOut?: true; expiredAdvice?: string } {
+  if (includeExpired) return {};
+  return {
+    expiredLeftOut: true,
+    expiredAdvice: "Expired prescriptions were left out. Ask again with includeExpired: true (--include-expired) to see them.",
+  };
+}
+
 /** `{}` when every hospital was read; otherwise the fields a caller adds to its answer. */
-export function failedHospitalFields(failed: FailedHospital[] | undefined): { incomplete?: true; failedHospitals?: string[]; failedHospitalsAdvice?: string } {
+export function failedHospitalFields(failed: FailedHospital[] | undefined): { incomplete?: true; failedHospitals?: string[]; failedHospitalsAdvice?: string; failedHospitalsRules?: string[] } {
   if (!failed?.length) return {};
   const names = failed.map((h) => h.name);
+  const rules = [...new Set(failed.flatMap((h) => (h.rule ? [h.rule] : [])))];
   return {
     incomplete: true,
     failedHospitals: names,
-    failedHospitalsAdvice: `Not complete: Clalit answered with a temporary fault for these hospitals, so they could not be read in full: ${names.join(", ")}. Rows of theirs, if any, are only part. This does not mean there are no records there. Try again later.`,
+    failedHospitalsAdvice: `Not complete: Clalit answered for these hospitals with a temporary fault or a page that was not understood, so they could not be read in full: ${names.join(", ")}. Rows of theirs, if any, are only part. This does not mean there are no records there. Try again later.`,
+    ...(rules.length ? { failedHospitalsRules: rules } : {}),
   };
 }

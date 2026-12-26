@@ -7,6 +7,7 @@ export * from "./client.js";
 export * from "./constants.js";
 export * from "./errors.js";
 export * from "./labs/index.js";
+export * from "./list-check.js";
 export * from "./prescriptions/index.js";
 export * from "./lab-orders/index.js";
 export * from "./readers.js";

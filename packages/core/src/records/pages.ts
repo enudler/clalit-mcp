@@ -6,6 +6,7 @@
  */
 import * as cheerio from "cheerio";
 import { NOTHING_READ, ParseError } from "../errors.js";
+import { checkList, listError, type ListParseOptions, type UnreadKind } from "../list-check.js";
 import { assertNotFailedPage } from "../webforms.js";
 import type { RecordRow } from "./types.js";
 
@@ -25,6 +26,14 @@ function decodeEntities(raw: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** The shared check for a page of its own shape: no known empty mark, so no rows is unconfirmed. */
+function checked(html: string, rows: RecordRow[], unread: number, total: number, kind: UnreadKind, options: ListParseOptions): RecordRow[] {
+  if (rows.length === 0) assertNotFailedPage(html);
+  const outcome = checkList({ rows: rows.length, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: total, kind }] });
+  options.onOutcome?.(outcome);
+  return rows;
+}
+
 /**
  * The home page lists upcoming visits as `PopUpVisit('<doctor>', '<member name>',
  * '<member id>', '<visit guid>', '<service>', '<dd.MM.yyyy>', '<HH:mm>')` calls.
@@ -32,11 +41,13 @@ function decodeEntities(raw: string): string {
  * name and id are the owner's own and never belong in a record, and the guid
  * is an opaque handle for the portal's own popup.
  */
-export function parseAppointmentsHtml(html: string): RecordRow[] {
+export function parseAppointmentsHtml(html: string, options: ListParseOptions = {}): RecordRow[] {
   const rows: RecordRow[] = [];
   const seen = new Set<string>();
   const re = /PopUpVisit\(\s*'((?:[^'\\]|\\.)*)'\s*,\s*'(?:[^'\\]|\\.)*'\s*,\s*'(?:[^'\\]|\\.)*'\s*,\s*'(?:[^'\\]|\\.)*'\s*,\s*'((?:[^'\\]|\\.)*)'\s*,\s*'((?:[^'\\]|\\.)*)'\s*,\s*'((?:[^'\\]|\\.)*)'\s*\)/g;
+  let matched = 0;
   for (const m of html.matchAll(re)) {
+    matched++;
     const [, doctor, service, date, time] = m.map((v) => decodeEntities(cleanText(v ?? "").replace(/\\'/g, "'")));
     const key = `${date}|${time}|${service}|${doctor}`;
     if (seen.has(key)) continue;
@@ -49,15 +60,16 @@ export function parseAppointmentsHtml(html: string): RecordRow[] {
     };
     rows.push({ source: "appointments", ...(DATE_RE.test(date!) ? { date: date! } : {}), fields, cells: Object.values(fields) });
   }
-  if (rows.length === 0) assertNotFailedPage(html);
-  return rows;
+  // Calls pass quoted arguments; the function's own definition names them bare.
+  const calls = [...html.matchAll(/PopUpVisit\(\s*(?:['"]|&#39;|&quot;)/g)].length;
+  return checked(html, rows, Math.max(0, calls - matched), calls, "visit link", options);
 }
 
 /**
  * Measures.aspx: one accordion panel per recommendation — the title in a
  * `ShowMeasure` span, the text in the panel, and "מעודכנת לתאריך dd.MM.yyyy".
  */
-export function parseRecommendationsHtml(html: string): RecordRow[] {
+export function parseRecommendationsHtml(html: string, options: ListParseOptions = {}): RecordRow[] {
   const $ = cheerio.load(html);
   const rows: RecordRow[] = [];
   $("[id$='_ShowMeasure']").each((_, titleEl) => {
@@ -82,8 +94,15 @@ export function parseRecommendationsHtml(html: string): RecordRow[] {
     };
     rows.push({ source: "recommendations", ...(updated ? { date: updated } : {}), fields, cells: [title, updated ?? "", text] });
   });
-  if (rows.length === 0) assertNotFailedPage(html);
-  return rows;
+  // A panel beside the ones read, whose title was not recognised.
+  const unknown = new Set(
+    $("[id$='_ShowMeasure']")
+      .closest("h2")
+      .siblings("h2[aria-controls]")
+      .toArray()
+      .filter((h) => $(h).find("[id$='_ShowMeasure']").length === 0),
+  ).size;
+  return checked(html, rows, unknown, unknown + rows.length, "recommendation", options);
 }
 
 /** `/Date(1700000000000)/`, ISO, or `dd.MM.yyyy` → the portal's `dd.MM.yyyy`; anything else as given. */
@@ -105,7 +124,7 @@ export function apiDate(value: unknown): string | undefined {
  * its own key; dates are also surfaced as the row's `date`. An answer that is
  * not JSON, or is a bare number or boolean, is an error, never an empty list.
  */
-export function parseApiJson(text: string, sourceId: string): RecordRow[] {
+export function parseApiJson(text: string, sourceId: string, options: ListParseOptions = {}): RecordRow[] {
   let value: unknown = text.trim();
   let notJson = false;
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
@@ -123,25 +142,8 @@ export function parseApiJson(text: string, sourceId: string): RecordRow[] {
     assertNotFailedPage(text);
     throw new ParseError("API_ANSWER_SHAPE", `The portal did not answer with data. ${NOTHING_READ}`);
   }
-  // Envelopes: { Results: "[…]", Status: "Success" } / { data: [...] } — the list may itself be a JSON string.
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const env = value as Record<string, unknown>;
-    for (const k of ["Results", "results", "Result", "result", "Data", "data", "Items", "items"]) {
-      let inner = env[k];
-      if (typeof inner === "string") {
-        try {
-          inner = JSON.parse(inner);
-        } catch {
-          continue;
-        }
-      }
-      if (Array.isArray(inner)) {
-        value = inner;
-        break;
-      }
-    }
-  }
-  const items: unknown[] = Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
+  const { list, confirmed, unconfirmed } = apiList(value);
+  const items = list;
   const rows: RecordRow[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
@@ -160,5 +162,50 @@ export function parseApiJson(text: string, sourceId: string): RecordRow[] {
     if (Object.keys(fields).length === 0) continue;
     rows.push({ source: sourceId, ...(date ? { date } : {}), fields, cells: Object.values(fields) });
   }
+  const none = items.length - rows.length;
+  const outcome = checkList({
+    rows: rows.length,
+    unread: [{ code: "LIST_API_SHAPE", problem: "items", count: none, of: items.length }],
+    confirmed: confirmed && !unconfirmed,
+  });
+  options.onOutcome?.(outcome);
   return rows;
+}
+
+const LIST_KEYS = ["Results", "results", "Result", "result", "Data", "data", "Items", "items"];
+
+/**
+ * The list in an unwrapped JSON answer. Envelopes: `{ Results: "[…]", Status: "Success" }` / `{ data: [...] }`,
+ * where the list may itself be a JSON string. A numeric `Status` is ordinary data.
+ */
+function apiList(value: unknown): { list: unknown[]; confirmed?: boolean; unconfirmed?: boolean } {
+  const unknownShape = () => listError({ code: "LIST_API_SHAPE", problem: "unknown shape" });
+  const errorStatus = () => listError({ code: "LIST_API_SHAPE", problem: "error status" });
+  if (value === null || value === "") return { list: [], unconfirmed: true };
+  if (Array.isArray(value)) return { list: value, confirmed: true };
+  if (typeof value !== "object") throw unknownShape();
+  const env = value as Record<string, unknown>;
+  const status = typeof env.Status === "string" ? env.Status : undefined;
+  if (status !== undefined && /error|fail/i.test(status)) throw errorStatus();
+  const success = status !== undefined && /^success$/i.test(status);
+  const keys = Object.keys(env);
+  if (keys.length === 0) throw unknownShape();
+  for (const k of LIST_KEYS) {
+    let inner = env[k];
+    if (typeof inner === "string") {
+      try {
+        inner = JSON.parse(inner);
+      } catch {
+        throw unknownShape();
+      }
+    }
+    if (Array.isArray(inner)) {
+      if (status !== undefined && !success) throw errorStatus();
+      return { list: inner, confirmed: true };
+    }
+  }
+  const rest = keys.filter((k) => k !== "Status" && env[k] !== null);
+  const emptyKey = LIST_KEYS.some((k) => env[k] === null);
+  if (rest.length === 0 && (emptyKey || success)) return { list: [], unconfirmed: true };
+  return { list: [value] };
 }

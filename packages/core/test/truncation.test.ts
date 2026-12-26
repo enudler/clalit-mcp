@@ -51,7 +51,7 @@ function labsPage(page: number, pages: number, size = 5): string {
   const rows = pageDays(page, size)
     .map((n) => `<tr><td>${daysBack(n)}</td><td><a href="LabTestDetails.aspx?s=s${n}&amp;d=d${n}&amp;ls=l">בדיקה לדוגמה ${n}</a></td><td>סיכום</td></tr>`)
     .join("");
-  return form(`<table>${rows}</table>${page < pages ? link(`${PAGER}LabsHistory1$gvTestListInDateRange$PagerLink-${page + 1}`) : ""}`);
+  return form(`<table><tr><th>תאריך</th><th>שם</th><th></th></tr>${rows}</table>${page < pages ? link(`${PAGER}LabsHistory1$gvTestListInDateRange$PagerLink-${page + 1}`) : ""}`);
 }
 
 function rxPage(page: number, pages: number): string {
@@ -64,8 +64,8 @@ function rxPage(page: number, pages: number): string {
   return form(`<input type="hidden" name="${PAGER}gridPager$hiddenPager" value="${page}"/><table class="DrugsTable">${rows}</table>${next}`);
 }
 
-function gridRows(days: number[]): string {
-  return `<table class="ClalitGridTable"><tr><th>תאריך</th><th>שם</th></tr>${days
+function gridRows(days: number[], gridId = "MedicineSearchCustomGrid"): string {
+  return `<table class="ClalitGridTable" id="x_${gridId}"><tr><th>תאריך</th><th>שם</th></tr>${days
     .map((n) => `<tr class="ClalitGridRow"><td>${daysBack(n)}</td><td>EXAMPLE ${n}</td></tr>`)
     .join("")}</table>`;
 }
@@ -155,12 +155,13 @@ test("a referrals pager that repeats the same rows is stuck, not cut", async () 
 
 describe("several searches", () => {
   const hospitalSelect = `${PAGER}LabsHistory1$ddlHospitalName`;
-  const landing = form(`<select name="${hospitalSelect}"><option value="0">בחר</option><option value="1">בית חולים א</option><option value="2">בית חולים ב</option></select>`);
+  const menu = `<select name="${hospitalSelect}"><option value="0">בחר</option><option value="1">בית חולים א</option><option value="2">בית חולים ב</option></select>`;
+  const landing = form(menu);
   /** `first` is the day (counted back) each hospital's rows start at. */
   function hospitals(config: Array<{ pages: number; first: number }>) {
     return portal(({ page, params }) => {
       const { pages, first } = config[Number(params.get(hospitalSelect)) - 1]!;
-      return form(gridRows([first + page - 1]) + (page < pages ? link(`${PAGER}LabsHistory1$gvTestListInDateRange$PagerLink-${page + 1}`) : ""));
+      return form(menu + gridRows([first + page - 1], "gvTestListInDateRange") + (page < pages ? link(`${PAGER}LabsHistory1$gvTestListInDateRange$PagerLink-${page + 1}`) : ""));
     }, landing);
   }
   const read: Read = (r, onTruncated) => r.listRecords("hospital_labs", { onTruncated });

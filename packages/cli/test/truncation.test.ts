@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Truncation } from "@clalit/core";
 
-const state = vi.hoisted(() => ({ cut: undefined as Truncation | undefined, failed: undefined as Array<{ value: string; name: string }> | undefined, error: undefined as Error | undefined, asked: undefined as unknown }));
+const state = vi.hoisted(() => ({ cut: undefined as Truncation | undefined, failed: undefined as Array<{ value: string; name: string }> | undefined, error: undefined as Error | undefined, unconfirmed: false, rows: [] as unknown[], asked: undefined as unknown }));
 
 vi.mock("../src/store.js", () => ({ loadSession: async () => ({}), clearSession: async () => {} }));
 vi.mock("@clalit/core", async (original) => {
-  const list = async (options: { onTruncated?: (cut: Truncation) => void }) => {
+  const list = async (options: { onTruncated?: (cut: Truncation) => void; onUnconfirmedEmpty?: () => void }) => {
     if (state.cut) options.onTruncated?.(state.cut);
-    return [];
+    if (state.unconfirmed) options.onUnconfirmedEmpty?.();
+    return state.rows;
   };
   return {
     ...(await original<typeof import("@clalit/core")>()),
@@ -15,6 +16,7 @@ vi.mock("@clalit/core", async (original) => {
       asMember: async (_member: string | undefined, fn: () => unknown) => fn(),
       listLabs: list,
       listPrescriptions: list,
+      listLabOrders: list,
       getHospitalLabResult: async (row: unknown) => {
         state.asked = row;
         return { title: "Section A", analytes: [] };
@@ -47,6 +49,8 @@ async function run(args: string[]) {
 afterEach(() => {
   state.cut = undefined;
   state.failed = undefined;
+  state.unconfirmed = false;
+  state.rows = [];
   state.error = undefined;
 });
 
@@ -91,7 +95,7 @@ describe("documents", () => {
   });
 });
 
-describe.each([[["labs"]], [["prescriptions"]], [["records", "--source", "diagnoses"]]])("%s", (args) => {
+describe.each([[["labs"]], [["prescriptions", "--include-expired"]], [["records", "--source", "diagnoses"]]])("%s", (args) => {
   test("--json carries the fields only when the list was cut", async () => {
     expect(Object.keys(JSON.parse((await run([...args, "--json"])).stdout))).toEqual(["data"]);
     state.cut = { oldestDateRead: "05.03.2019" };
@@ -109,6 +113,34 @@ describe.each([[["labs"]], [["prescriptions"]], [["records", "--source", "diagno
     expect(cut.stdout).toBe(whole.stdout);
     expect(cut.stderr).toContain("Not the whole history");
   });
+});
+
+test("prescriptions without --include-expired say the expired ones were left out", async () => {
+  const json = await run(["prescriptions", "--json"]);
+  expect(JSON.parse(json.stdout)).toMatchObject({ expiredLeftOut: true, data: [] });
+  expect(json.stderr).toContain("Expired prescriptions were left out");
+  const text = await run(["prescriptions"]);
+  expect(text).toMatchObject({ code: 0, stdout: "" });
+  expect(text.stderr).toContain("--include-expired");
+});
+
+test.each([[["labs"]], [["lab-orders"]], [["records", "--source", "diagnoses"]], [["documents", "--source", "form17"]]])(
+  "%s: an empty list nothing confirms says so, in --json and on stderr, and exits 0",
+  async (args) => {
+    state.unconfirmed = true;
+    const json = await run([...args, "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({ emptyUnconfirmed: true, data: [] });
+    expect(json.stderr).toContain("does not mean there are none");
+    expect((await run(args)).stderr).toContain("does not mean there are none");
+  },
+);
+
+test("a document without a PDF is printed as such, and counted on stderr", async () => {
+  state.rows = [{ source: "form17", date: "01.03.2026", details: ["EXAMPLE"], noDocument: true }];
+  const text = await run(["documents", "--source", "form17"]);
+  expect(text.stdout).toContain("(no PDF)");
+  expect(text.stderr).toContain("1 documents have no PDF here");
 });
 
 test("hospital-lab-result passes --section on", async () => {

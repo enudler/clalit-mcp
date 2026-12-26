@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ClalitClient, Truncation } from "@clalit/core";
-import { getHospitalLabResultTool, hospitalLabLinkSchema, listLabsTool, listDocumentsTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
+import { getHospitalLabResultTool, hospitalLabLinkSchema, listLabsTool, listDocumentsTool, listLabOrdersTool, listPrescriptionsTool, listRecordsTool, withClient } from "../src/tools.js";
 
 interface Options {
   onTruncated?: (cut: Truncation) => void;
@@ -21,7 +21,7 @@ function client(state: { cut?: Truncation }): ClalitClient {
 
 describe.each<[string, () => Promise<object>]>([
   ["list_labs", () => listLabsTool({})],
-  ["list_prescriptions", () => listPrescriptionsTool({})],
+  ["list_prescriptions", () => listPrescriptionsTool({ includeExpired: true })],
   ["list_records", () => listRecordsTool({ source: "diagnoses" })],
 ])("%s", (_name, call) => {
   test("says when the list was cut, and only then", async () => {
@@ -86,4 +86,33 @@ test("get_hospital_lab_result passes section on", async () => {
   } as unknown as ClalitClient;
   await withClient(fake, () => getHospitalLabResultTool(hospitalLabLinkSchema.parse({ hospital: "1", testNumber: "100", section: "Section B" })));
   expect(asked).toMatchObject({ context: { value: "1" }, testNumber: "100", section: "Section B" });
+});
+
+test.each<[string, () => Promise<object>]>([
+  ["list_labs", () => listLabsTool({})],
+  ["list_records", () => listRecordsTool({ source: "diagnoses" })],
+  ["list_documents", () => listDocumentsTool({ source: "form17" })],
+  ["list_lab_orders", () => listLabOrdersTool()],
+])("%s says when an empty list is not confirmed", async (_name, call) => {
+  const list = async (options: { onUnconfirmedEmpty?: () => void }) => {
+    options.onUnconfirmedEmpty?.();
+    return [];
+  };
+  const fake = {
+    listLabs: list,
+    listLabOrders: list,
+    listRecords: (_source: string, options: Parameters<typeof list>[0]) => list(options),
+    listDocuments: (_source: string, options: Parameters<typeof list>[0]) => list(options),
+  } as unknown as ClalitClient;
+  expect(await withClient(fake, () => call())).toMatchObject({ emptyUnconfirmed: true, emptyAdvice: expect.stringContaining("does not mean there are none"), data: [] });
+});
+
+test("list_prescriptions says when the expired ones were left out", async () => {
+  expect(await withClient(client({}), () => listPrescriptionsTool({}))).toMatchObject({ expiredLeftOut: true, data: [] });
+});
+
+test("list_documents gives a document without a PDF no ref and no next step", async () => {
+  const fake = { listDocuments: async () => [{ source: "form17", date: "01.03.2026", details: ["EXAMPLE"], noDocument: true }] } as unknown as ClalitClient;
+  const answer = (await withClient(fake, () => listDocumentsTool({ source: "form17" }))) as { data: object[] };
+  expect(answer.data[0]).toEqual({ source: "form17", date: "01.03.2026", details: ["EXAMPLE"], noDocument: true });
 });
