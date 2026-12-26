@@ -11,6 +11,7 @@ import { AppointmentError, unknownOutcome, type ChangeResult, type ClalitAppoint
 import { MYVISIT_API_ORIGIN, MYVISIT_ORIGIN } from "./constants.js";
 import { ClalitError, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import type { FamilyScope } from "./family.js";
+import { checkList, listError, type UnreadKind } from "./list-check.js";
 import type { ClalitTransport } from "./transport.js";
 import { readText } from "./transport.js";
 
@@ -95,6 +96,15 @@ const fromIso = (iso: string): { date: string; time: string } => {
 };
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 const todayInIsrael = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
+
+/** A list answer with every row complete: a missing list, or a row without its fields, is not "none". */
+async function listed<T>(api: Api, path: string, params: Record<string, string | number | boolean> | undefined, kind: UnreadKind, complete: (row: T) => boolean): Promise<T[]> {
+  const rows = await api<unknown>(path, params);
+  if (!Array.isArray(rows)) throw listError({ code: "LIST_PART_MISSING", part: "pharmacy results list" });
+  const unread = rows.filter((row) => !row || !complete(row as T)).length;
+  checkList({ rows: rows.length - unread, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: rows.length, kind }] });
+  return rows as T[];
+}
 
 const toPharmacy = (row: LocationRow): Pharmacy => ({ name: clean(row.LocationName), address: clean(row.Address1), city: clean(row.City) });
 const toVisit = (row: VisitRow): PharmacyVisit => ({ ...fromIso(row.ReferenceDate ?? ""), pharmacy: clean(row.LocationName) });
@@ -219,14 +229,21 @@ export class ClalitPharmacy {
   /** The account's upcoming visits at Clalit's pharmacies: the service can hold visits of other organizations too. */
   async #visits(api: Api): Promise<VisitRow[]> {
     const { organizationId } = await this.#settings();
-    return ((await api<VisitRow[] | null>("/VisitGetFuture")) ?? []).filter((row) => String(row.OrganizationId) === organizationId);
+    const ours = (row: VisitRow): boolean => String(row.OrganizationId) === organizationId;
+    // A row with no organization would be filtered out unseen.
+    const complete = (row: VisitRow): boolean => {
+      if (typeof row.VisitId !== "number" || row.OrganizationId == null) return false;
+      const { date, time } = fromIso(String(row.ReferenceDate ?? ""));
+      return !ours(row) || (date !== "" && time !== "" && typeof row.LocationName === "string" && clean(row.LocationName) !== "");
+    };
+    return (await listed<VisitRow>(api, "/VisitGetFuture", undefined, "pharmacy visit", complete)).filter(ours);
   }
 
   async #locations(api: Api, query: string, page = 1): Promise<LocationRow[]> {
     const phrase = clean(query);
     if (!phrase) throw new AppointmentError("Give a pharmacy name or a city to search for.");
     const { organizationId } = await this.#settings();
-    return (await api<LocationRow[] | null>("/LocationSearch", {
+    const params = {
       organizationId,
       serviceTypeId: 0,
       isFavorite: false,
@@ -235,7 +252,9 @@ export class ClalitPharmacy {
       resultsInPage: PAGE_SIZE,
       orderBy: "Distance",
       src: "clalit",
-    })) ?? [];
+    };
+    const complete = (row: LocationRow): boolean => typeof row.LocationId === "number" && typeof row.LocationName === "string" && clean(row.LocationName) !== "";
+    return listed<LocationRow>(api, "/LocationSearch", params, "pharmacy", complete);
   }
 
   async #slots(api: Api, selector: PharmacySelector, date: string | undefined) {
@@ -247,14 +266,20 @@ export class ClalitPharmacy {
       );
     }
     const location = matches[0]!;
-    const services = (await api<Array<{ serviceId: number }> | null>("/LocationGetServices", { locationId: location.LocationId, serviceTypeId: 0 })) ?? [];
+    const services = await listed<{ serviceId: number }>(api, "/LocationGetServices", { locationId: location.LocationId, serviceTypeId: 0 }, "pharmacy service", (row) => typeof row.serviceId === "number");
     if (services.length !== 1) throw new AppointmentError(`This pharmacy offers ${services.length || "no"} bookable services online; this client books only where there is exactly one.`);
     const serviceId = services[0]!.serviceId;
 
-    const days = (await api<Array<{ calendarDate: string; calendarId: number }> | null>("/SearchAvailableDates", { serviceId, startDate: todayInIsrael(), maxResults: 31 })) ?? [];
+    const days = await listed<{ calendarDate: string; calendarId: number }>(
+      api,
+      "/SearchAvailableDates",
+      { serviceId, startDate: todayInIsrael(), maxResults: 31 },
+      "pharmacy day",
+      (row) => typeof row.calendarId === "number" && typeof row.calendarDate === "string" && fromIso(row.calendarDate).date !== "",
+    );
     const wanted = date ? pad(date) : undefined;
     const day = wanted ? days.find((d) => fromIso(d.calendarDate).date === wanted) : days[0];
-    const times = day ? ((await api<Array<{ Time: number }> | null>("/SearchAvailableSlots", { ServiceId: serviceId, CalendarId: day.calendarId, dayPart: 0 })) ?? []) : [];
+    const times = day ? await listed<{ Time: number }>(api, "/SearchAvailableSlots", { ServiceId: serviceId, CalendarId: day.calendarId, dayPart: 0 }, "pharmacy time", (row) => typeof row.Time === "number") : [];
     const shownDate = wanted ?? (day ? fromIso(day.calendarDate).date : undefined);
     return {
       pharmacy: toPharmacy(location),
