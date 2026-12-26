@@ -2,7 +2,16 @@ import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
 import { ParseError } from "../errors.js";
-import { checkList, clalitGrids, gridHeadings, isActionsCell, isDataRow, type ListParseOptions } from "../list-check.js";
+import {
+  checkList,
+  clalitGrids,
+  gridHeadings,
+  hasRowClass,
+  isActionsCell,
+  isDataRow,
+  saysNoResults,
+  type ListParseOptions,
+} from "../list-check.js";
 import { openRef, signRef } from "../ref-signing.js";
 import { assertNotFailedPage, isHidden } from "../webforms.js";
 import { documentSource } from "./sources.js";
@@ -97,6 +106,8 @@ export function parseDocumentsListHtml(html: string, sourceId: string, options: 
   const handled = new Set<AnyNode>();
   let dataRows = 0;
   let unreadable = 0;
+  // Rows of a Clalit grid without `th` that may as well be its headings.
+  let headingless = 0;
 
   const add = (a: AnyNode, ref: DocumentRef) => {
     // View and print buttons share a row's action; keep one per document.
@@ -131,6 +142,10 @@ export function parseDocumentsListHtml(html: string, sourceId: string, options: 
         unreadable++;
         continue;
       }
+      if (headings.length === 0 && !hasRowClass($, el) && clalit.has($(el).closest("table")[0] as AnyNode)) {
+        headingless++;
+        continue;
+      }
       const cells = $(el)
         .children("td")
         .toArray()
@@ -143,6 +158,9 @@ export function parseDocumentsListHtml(html: string, sourceId: string, options: 
   const outcome = checkList({
     rows: items.length,
     unread: [{ code: "LIST_ACTION_UNREADABLE", count: unreadable, of: dataRows }],
+    headingsMissing: headingless > 0,
+    dataRows: headingless > 0 ? dataRows : 0,
+    confirmed: items.length === 0 && saysNoResults(html),
     ...(options.page ? { page: options.page } : {}),
   });
   options.onOutcome?.(outcome);

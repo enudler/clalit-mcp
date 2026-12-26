@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { hasPageLink, isListError, listError } from "./list-check.js";
+import { hasPageLink, isListError, listError, type ListOutcome } from "./list-check.js";
 import {
   DOCUMENT_PAGE_ROWS,
   LABS_LIST_FIELDS,
@@ -494,15 +494,20 @@ export class ClalitReaders {
     const listUrl = PORTAL_ORIGIN + source.path;
     const page = await readPage(await this.transport.request(listUrl));
     const search = source.search;
+    // An empty list is confirmed only when every answer read showed the portal's "nothing found" mark.
+    let unmarked = false;
+    const onOutcome = (o: ListOutcome) => {
+      unmarked ||= o === "unconfirmed-empty";
+    };
     if (!search) {
-      const rows = parseDocumentsListHtml(page, source.id);
+      const rows = parseDocumentsListHtml(page, source.id, { onOutcome });
       assertSomeAction(rows);
       const cut: Truncation = {
         ...(rows.length >= DOCUMENT_PAGE_ROWS ? { fullPage: true } : {}),
         ...(hasPageLink(page) ? { morePages: true } : {}),
       };
       if (cut.fullPage || cut.morePages) options.onTruncated?.(cut);
-      if (rows.length === 0) options.onUnconfirmedEmpty?.();
+      if (rows.length === 0 && unmarked) options.onUnconfirmedEmpty?.();
       return rows;
     }
 
@@ -536,7 +541,7 @@ export class ClalitReaders {
         });
         const html = await readPage(response);
         if (search.fanOutSelect) assertHospitalMenu(html, search.fanOutSelect);
-        const rows = parseDocumentsListHtml(html, source.id);
+        const rows = parseDocumentsListHtml(html, source.id, { onOutcome });
         // A full search is split by date (or reported as a full day), so only a shorter one is judged.
         if (rows.length < DOCUMENT_PAGE_ROWS && hasPageLink(html)) morePages = true;
         answered = true;
@@ -571,7 +576,7 @@ export class ClalitReaders {
     if (fullDays.size || morePages) {
       options.onTruncated?.({ ...(fullDays.size ? fullPageCut(fullDays) : {}), ...(morePages ? { morePages: true } : {}) });
     }
-    if (collected.length === 0) options.onUnconfirmedEmpty?.();
+    if (collected.length === 0 && (unmarked || failed.length || !fanOut.length)) options.onUnconfirmedEmpty?.();
     return collected;
   }
 
@@ -640,15 +645,19 @@ export class ClalitReaders {
     const url = PORTAL_ORIGIN + source.path;
     if (source.kind === "appointments" || source.kind === "recommendations") {
       const html = await readPage(await this.transport.request(url));
-      const rows = source.kind === "appointments" ? parseAppointmentsHtml(html) : parseRecommendationsHtml(html);
+      let unconfirmed = false;
+      const parsed = { onOutcome: (o: ListOutcome) => { unconfirmed = o === "unconfirmed-empty"; } };
+      const rows = source.kind === "appointments" ? parseAppointmentsHtml(html, parsed) : parseRecommendationsHtml(html, parsed);
       if (hasPageLink(html)) options.onTruncated?.({ morePages: true });
-      if (rows.length === 0) options.onUnconfirmedEmpty?.();
+      if (unconfirmed) options.onUnconfirmedEmpty?.();
       return rows;
     }
     // A page link on a source whose pager is not walked means rows that were not read.
     let morePages = false;
+    // An empty list is confirmed only when every answer read showed the portal's "nothing found" mark.
+    let unmarked = false;
     const parse = (html: string, pageNo: number) => {
-      const rows = parseRecordGridHtml(html, source.id, { page: pageNo });
+      const rows = parseRecordGridHtml(html, source.id, { page: pageNo, onOutcome: (o) => { unmarked ||= o === "unconfirmed-empty"; } });
       if (!source.pagerLinkPrefix && rows.length < (source.search ? DOCUMENT_PAGE_ROWS : Infinity) && hasPageLink(html)) morePages = true;
       return rows;
     };
@@ -672,7 +681,7 @@ export class ClalitReaders {
     if (!search) {
       const rows = await this.#walkRecordPager(url, source, page, {}, parse, onCut, options.onPage);
       reportCuts();
-      if (rows.length === 0) options.onUnconfirmedEmpty?.();
+      if (rows.length === 0 && unmarked) options.onUnconfirmedEmpty?.();
       return rows;
     }
 
@@ -743,7 +752,7 @@ export class ClalitReaders {
       options.onFailedHospitals?.(failed);
     }
     reportCuts();
-    if (collected.length === 0) options.onUnconfirmedEmpty?.();
+    if (collected.length === 0 && (unmarked || failed.length || !fanOut.length)) options.onUnconfirmedEmpty?.();
     return collected;
   }
 

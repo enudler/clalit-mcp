@@ -12,6 +12,7 @@ import {
   isClalitGrid,
   isDataRow,
   otherGridDataRows,
+  saysNoResults,
   tableRows,
   type ListParseOptions,
   type ListRule,
@@ -129,7 +130,8 @@ export function parseRecordGridHtml(html: string, sourceId: string, options: Lis
   const $ = cheerio.load(html);
   const done = (rows: RecordRow[], check: Omit<Parameters<typeof checkList>[0], "rows" | "page">) => {
     if (rows.length === 0) assertNotFailedPage(html);
-    const outcome = checkList({ ...check, rows: rows.length, ...(options.page ? { page: options.page } : {}) });
+    const confirmed = rows.length === 0 && saysNoResults(html);
+    const outcome = checkList({ ...check, confirmed, rows: rows.length, ...(options.page ? { page: options.page } : {}) });
     options.onOutcome?.(outcome);
     return rows;
   };
@@ -254,7 +256,8 @@ export function parseReferralsHtml(html: string, options: ListParseOptions = {})
   if (rows.length === 0) assertNotFailedPage(html);
   const outside = $("a[data-actionurl]")
     .toArray()
-    .filter((a) => $(a).closest(".dataHead").length === 0).length;
+    // A button inside a referral's own services table belongs to that referral.
+    .filter((a) => $(a).closest(".dataHead").length === 0 && !$(a).parents("table").toArray().some((t) => claimed.has(t))).length;
   const unclaimed = $("table")
     .toArray()
     .filter((t) => !claimed.has(t) && isClalitGrid($, t))
@@ -263,7 +266,9 @@ export function parseReferralsHtml(html: string, options: ListParseOptions = {})
     { code: "LIST_UNREAD_ROWS", count: outside, of: outside + rows.length, kind: "referral link outside a referral" },
     { code: "LIST_UNREAD_ROWS", count: unclaimed, of: unclaimed + claimed.size, kind: "referral service table" },
   ];
-  const confirmed = rows.length === 0 && visiblePage(html)("[id$='MedicalReferralsList_lblNoResultsMessage']").length > 0;
+  const confirmed =
+    rows.length === 0 &&
+    (visiblePage(html)("[id$='MedicalReferralsList_lblNoResultsMessage']").length > 0 || saysNoResults(html));
   const understood = rows.length > 0 || confirmed || unread.some((u) => "count" in u && u.count > 0) || (options.page ?? 1) > 1;
   if (!understood) throw new ParseError("REFERRALS_LIST_SHAPE", `REFERRALS_LIST_SHAPE: Referrals list not found. ${NOTHING_READ}`);
   const outcome = checkList({

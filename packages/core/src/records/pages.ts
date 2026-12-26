@@ -6,7 +6,7 @@
  */
 import * as cheerio from "cheerio";
 import { NOTHING_READ, ParseError } from "../errors.js";
-import { checkList, listError, type ListParseOptions, type UnreadKind } from "../list-check.js";
+import { checkList, listError, saysNoResults, type ListParseOptions, type UnreadKind } from "../list-check.js";
 import { assertNotFailedPage } from "../webforms.js";
 import type { RecordRow } from "./types.js";
 
@@ -26,10 +26,14 @@ function decodeEntities(raw: string): string {
     .replace(/&amp;/g, "&");
 }
 
-/** The shared check for a page of its own shape: no known empty mark, so no rows is unconfirmed. */
+/** The shared check for a page of its own shape. */
 function checked(html: string, rows: RecordRow[], unread: number, total: number, kind: UnreadKind, options: ListParseOptions): RecordRow[] {
   if (rows.length === 0) assertNotFailedPage(html);
-  const outcome = checkList({ rows: rows.length, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: total, kind }] });
+  const outcome = checkList({
+    rows: rows.length,
+    unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: total, kind }],
+    confirmed: rows.length === 0 && saysNoResults(html),
+  });
   options.onOutcome?.(outcome);
   return rows;
 }

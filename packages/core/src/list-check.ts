@@ -175,6 +175,21 @@ export function otherGridDataRows($: cheerio.CheerioAPI): number {
   }, 0);
 }
 
+// ---- the portal's "nothing found" mark ----
+
+const NO_RESULTS_RE = /^לא נמצאו/;
+
+/**
+ * Whether a record or document page visibly says nothing was found. A hidden wrapper, or one with other text
+ * (a fault), does not. It confirms an empty list only: rows win, and so does anything unread.
+ */
+export function saysNoResults(html: string): boolean {
+  const $ = visiblePage(html);
+  return $(".NoResultsWrapper")
+    .toArray()
+    .some((el) => NO_RESULTS_RE.test(cellText($(el).text())));
+}
+
 // ---- page links ----
 
 function isPageLink($: cheerio.CheerioAPI, a: AnyNode): boolean {

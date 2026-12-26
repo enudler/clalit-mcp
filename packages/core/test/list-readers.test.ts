@@ -60,6 +60,21 @@ describe("a search per hospital", () => {
   });
 });
 
+describe("the portal's nothing-found mark, hospital by hospital", () => {
+  const marked = () => framed(menu(["1", "2"]) + '<div class="NoResultsWrapper"><span>לא נמצאו תוצאות להצגה.</span></div>');
+
+  test("confirms only when every hospital shows it", async () => {
+    expect(await visits(["1", "2"], marked)).toMatchObject({ rows: [], unconfirmed: false, failed: [] });
+    expect(await visits(["1", "2"], (h) => (h === "1" ? marked() : framed(menu(["1", "2"]))))).toMatchObject({ rows: [], unconfirmed: true });
+  });
+
+  test("does not confirm when a hospital failed", async () => {
+    const result = await visits(["1", "2"], (h) => (h === "1" ? unknown : marked()));
+    expect(result).toMatchObject({ rows: [], unconfirmed: true });
+    expect(result.failed).toHaveLength(1);
+  });
+});
+
 describe("documents without a PDF", () => {
   const action = (id: number) => `<a data-actionurl="/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=${id}">v</a>`;
   const row = (date: string, button = "") => `<tr class="ClalitGridRow"><td>${date}</td><td>EXAMPLE</td><td class="ClalitGridActions">${button}</td></tr>`;

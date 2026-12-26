@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { parseDocumentsListHtml } from "../src/documents/index.js";
 import { parseLabsListHtml } from "../src/labs/list.js";
-import { checkList, hasPageLink, listError, type ListRule } from "../src/list-check.js";
-import { parseApiJson } from "../src/records/pages.js";
-import { parseRecordGridHtml } from "../src/records/parse.js";
+import { checkList, hasPageLink, listError, saysNoResults, type ListRule } from "../src/list-check.js";
+import { parsePrescriptionsListHtml } from "../src/prescriptions/list.js";
+import { parseApiJson, parseAppointmentsHtml, parseRecommendationsHtml } from "../src/records/pages.js";
+import { parseRecordGridHtml, parseReferralsHtml } from "../src/records/parse.js";
 
 // Every page here is made up.
 
@@ -114,4 +115,69 @@ test("hasPageLink: a visible link to a further page only", () => {
     expect(hasPageLink(`<div style="display:none">${link}</div>`)).toBe(false);
   }
   expect(hasPageLink('<a id="x_PagerLink-1">1</a><a href="x.aspx?page=1">1</a>')).toBe(false);
+});
+
+describe("a prescription medicine drawn as two sibling nodes", () => {
+  const id = (i: number) => `x_rptPatientPrescriptions_ctl01_rptMedicine_ctl0${i}`;
+  const medicine = (i: number, idAttribute = "data-medicineid") =>
+    `<a id="${id(i)}_ButtonView" data-prescription="rx1" ${idAttribute}="med${i}" data-medicineformname="TAB" data-medicinestartdate="01/01/2025;">v</a><div id="${id(i)}_pnlMedicalDetails">EXAMPLE</div>`;
+
+  test("is read from either node", () => {
+    const [item] = parsePrescriptionsListHtml(medicine(1) + medicine(2) + medicine(3));
+    expect(item!.medicines.map((m) => m.medicineId)).toEqual(["med1", "med2", "med3"]);
+  });
+
+  test("is unread only when neither node is read", () => {
+    expect(() => parsePrescriptionsListHtml(medicine(1) + medicine(2, "data-other") + medicine(3))).toThrow(
+      "LIST_UNREAD_ROWS: 1 of 3 entries could not be read (prescription medicine)",
+    );
+  });
+});
+
+describe("the portal's nothing-found mark", () => {
+  const mark = (text = "לא נמצאו נתונים להצגה.", attributes = "") =>
+    `<div class="NoResultsWrapper MobileNoResultsWrapper" ${attributes}><span id="x_NoResultsFound1_lblMessage">${text}</span></div>`;
+  const lists: Array<[string, (html: string, onOutcome: (o: string) => void) => unknown[]]> = [
+    ["record grid", (html, onOutcome) => parseRecordGridHtml(html, "diagnoses", { onOutcome })],
+    ["document list", (html, onOutcome) => parseDocumentsListHtml(html, "form17", { onOutcome })],
+    ["referrals list", (html, onOutcome) => parseReferralsHtml(html, { onOutcome })],
+    ["appointments list", (html, onOutcome) => parseAppointmentsHtml(html, { onOutcome })],
+    ["recommendations list", (html, onOutcome) => parseRecommendationsHtml(html, { onOutcome })],
+  ];
+
+  test.each(lists)("confirms an empty %s", (_, parse) => {
+    let outcome = "";
+    expect(parse(mark(), (o) => (outcome = o))).toEqual([]);
+    expect(outcome).toBe("confirmed-empty");
+  });
+
+  test("does not confirm when hidden or saying something else", () => {
+    const hidden = [mark(undefined, 'style="display:none"'), `<div class="DisplayNone">${mark()}</div>`];
+    for (const html of [...hidden, mark("אירעה שגיאה")]) expect(saysNoResults(html)).toBe(false);
+  });
+
+  test("loses to rows and to anything unread", () => {
+    const row = (cls: string) => `<table class="ClalitGridTable" id="x_gvDiagnosis"><tr><th>א</th><th>ב</th></tr><tr class="${cls}"><td>x</td><td>y</td></tr></table>`;
+    let outcome = "";
+    parseRecordGridHtml(row("ClalitGridRow") + mark(), "diagnoses", { onOutcome: (o) => (outcome = o) });
+    expect(outcome).toBe("rows");
+    expect(() => parseRecordGridHtml(row("NewRow") + mark(), "diagnoses")).toThrow("LIST_ROWS_WITHOUT_CLASS");
+  });
+});
+
+describe("a document grid whose headings are td", () => {
+  const head = "<tr><td>תאריך</td><td>רופא</td><td>פעולות</td></tr>";
+  const row = `<tr class="ClalitGridRow"><td>01.02.2026</td><td>EXAMPLE</td><td><a data-actionurl="/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=1">v</a></td></tr>`;
+
+  test.each([head + row, head])("never lists the heading row as a document", (body) => {
+    expect(() => parseDocumentsListHtml(`<table class="ClalitGridTable">${body}</table>`, "form17")).toThrow(
+      expect.objectContaining({ code: "LIST_HEADINGS_MISSING" }),
+    );
+  });
+});
+
+test("a button inside a referral's own services table does not fail the list", () => {
+  const html = `<div class="dataHead"><span class="medicalReferralheaderData">EXAMPLE</span></div>
+    <table class="ClalitGridTable"><tr><th>שירות</th><th>טופס 17</th></tr><tr class="ClalitGridRow"><td>EXAMPLE</td><td><a data-actionurl="/OnlineWeb/api/Example/1">v</a></td></tr></table>`;
+  expect(parseReferralsHtml(html)).toMatchObject([{ items: [{ שירות: "EXAMPLE" }] }]);
 });
