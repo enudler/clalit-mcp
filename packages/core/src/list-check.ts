@@ -31,6 +31,7 @@ export type UnreadKind =
   | "search result"
   | "form option"
   | "slot"
+  | "calendar day"
   | "pharmacy"
   | "pharmacy service"
   | "pharmacy day"

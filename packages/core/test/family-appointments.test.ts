@@ -554,6 +554,54 @@ describe("searches, forms and slots that were not understood", () => {
     expect(await family({ [MONTHLY]: json(null, "no days") }, "05.01.2027")).toMatchObject({ availableDays: [], slots: [], message: "no days" });
   });
 
+  // The advertisement the portal puts between the results.
+  const banner = `<li class="diary clearfix"><a href="#">\n  <div class="bannerMushlam"></div>\n</a></li>`;
+  const doctor = (n: number) => `<li class="diary"><span class="doctorName">Dr ${n}</span></li>`;
+
+  test.each(searches)("$name: a row with no words and no result parts is left out", async ({ path, part, run }) => {
+    const search = (rows: string) => run(appointments({ [path]: json(`<h2>Results</h2><ul>${rows}</ul>`) }));
+    const smile = part === "clinicDetails";
+    const good = (n: number) => (smile ? `<li class="diary"><a class="clinicDetails">Clinic ${n}</a></li>` : doctor(n));
+    const listed = async (rows: string) => {
+      const found = (await search(rows)) as { doctors?: unknown[]; clinics?: unknown[] };
+      return found.doctors ?? found.clinics;
+    };
+    expect(await listed([good(1), good(2), good(3), banner, good(4), good(5), good(6)].join(""))).toHaveLength(6);
+    expect(await listed(banner)).toEqual([]);
+    expect(await listed(banner.replace("bannerMushlam", "other"))).toEqual([]);
+    for (const row of [
+      `<li class="diary"><a href="#"><div class="bannerMushlam">MARK</div></a></li>`,
+      `<li class="diary"><a class="diaryButton" data-action-link="/x"></a></li>`,
+      `<li class="diary"><span class="professionName"></span></li>`,
+    ]) {
+      await fails(search(good(1) + row), "LIST_UNREAD_ROWS", "1 of 2 entries");
+      await fails(search(banner + row), "LIST_UNREAD_ROWS", "1 of 1 entries");
+    }
+  });
+
+  test.each<[string, string, string]>([
+    ["another format", "'2026-12-28'", "1 of 1"],
+    ["one of two unreadable", "'21.12.2026', '28/12/2026'", "1 of 2"],
+    ["text around a date", "'MARK 21.12.2026'", "1 of 1"],
+    ["an empty entry", "''", "1 of 1"],
+    ["entries that are not text", "{ day: 'MARK' }", "1 of 1"],
+  ])("a calendar with %s is an error", async (_, days, count) => {
+    await fails(family({ [PAGE]: slotsPage(header, `availableDays: [ ${days} ], `) }), "LIST_UNREAD_ROWS", `${count} entries could not be read (calendar day)`);
+  });
+
+  test.each<[string, unknown[], string]>([
+    ["another format", ["2027-01-05"], "1 of 1"],
+    ["one of two unreadable", ["05.01.2027", "MARK"], "1 of 2"],
+    ["an entry that is not text", [5], "1 of 1"],
+  ])("a month with %s is an error", async (_, availableDays, count) => {
+    await fails(family({ [MONTHLY]: json({ availableDays }) }, "05.01.2027"), "LIST_UNREAD_ROWS", `${count} entries could not be read (calendar day)`);
+  });
+
+  test("short dates and a trailing comma are read", async () => {
+    expect(await family({ [PAGE]: slotsPage("", `availableDays: ["1.2.2027", ], `) })).toMatchObject({ availableDays: ["01.02.2027"] });
+    expect(await family({ [MONTHLY]: json({ availableDays: ["5.1.2027"] }), [DAILY]: json({ dailyAvailableVisits: "" }) }, "05.01.2027")).toMatchObject({ availableDays: ["05.01.2027"] });
+  });
+
   test("a day with nothing and a calendar with no days are none", async () => {
     expect(await family({ [PAGE]: slotsPage("", "availableDays: [], ") })).toMatchObject({ availableDays: [], slots: [] });
     expect(await family({ [DAILY]: json({ dailyAvailableVisits: "" }) }, "22.12.2026")).toMatchObject({ date: "22.12.2026", slots: [] });

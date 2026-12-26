@@ -38,6 +38,8 @@ const CANCEL_DIALOG_PATH = /^\/Zimunet\/Visit\/ShowCancelVisit\/[\w-]+$/;
 const SLOTS_PAGE_PATH = /^\/Zimunet\/AvailableVisit\/(Index|Smile)\/[\w-]+$/;
 
 const DATE_RE = /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/;
+/** A whole entry of a calendar's `availableDays`. */
+const DAY_RE = /^\d{1,2}\.\d{1,2}\.\d{4}$/;
 
 export class AppointmentError extends ClalitError {
   constructor(message: string) {
@@ -270,6 +272,13 @@ function checkSlots({ slots, unread, of }: ReturnType<typeof parseSlots>): void 
   checkList({ rows: slots.length, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of, kind: "slot" }] });
 }
 
+/** A calendar's days as dd.MM.yyyy. One that is not a date is an error: left out, it would read as a day with nothing free. */
+function calendarDays(entries: unknown[]): string[] {
+  const days = entries.filter((e): e is string => typeof e === "string" && DAY_RE.test(e));
+  checkList({ rows: days.length, unread: [{ code: "LIST_UNREAD_ROWS", count: entries.length - days.length, of: entries.length, kind: "calendar day" }] });
+  return days.map(pad);
+}
+
 interface SlotsContext {
   title: string;
   clinic?: string;
@@ -290,6 +299,9 @@ export function parseSlotsContext(html: string): SlotsContext {
     assertNotFailedPage(html);
     throw listError({ code: "LIST_PART_MISSING", part: "slots calendar" });
   }
+  // The entries of the script's array, unquoted; a trailing comma adds none.
+  const entries = days.split(",").map((d) => d.trim()).filter(Boolean).map((d) => d.replace(/^(['"])(.*)\1$/, "$2"));
+  if (!entries.every((d) => DAY_RE.test(d))) assertNotFailedPage(html);
   const clinic = text($("#availableVisitsClinicDetails").text());
   const message = text($("#availableVisitsMessage").text());
   return {
@@ -297,7 +309,7 @@ export function parseSlotsContext(html: string): SlotsContext {
     ...(clinic ? { clinic } : {}),
     visitId: /visitId:\s*'([\w-]+)'/.exec(html)?.[1] ?? NO_VISIT,
     professionType,
-    availableDays: [...days.matchAll(/\d{1,2}\.\d{1,2}\.\d{4}/g)].map((m) => pad(m[0])),
+    availableDays: calendarDays(entries),
     ...(message ? { message } : {}),
   };
 }
@@ -324,10 +336,15 @@ export function parseSpecializations(html: string): {
 
 type LinkedDoctor = DoctorResult & { link?: string };
 
+/** What only a result row holds. */
+const RESULT_PARTS = ["a.diaryButton", ".doctorName", ".professionName", ".clinicDetails", ".visitDateTime"];
+
 /** A specialist search lists doctors; a Clalit Smile search lists clinics in the same rows, with no doctor and no `.diaryClinic` wrapper. */
 export function parseDoctors(fragment: string): { summary: string; doctors: LinkedDoctor[] } {
   const $ = cheerio.load(fragment);
   const doctors = $("li.diary")
+    // The portal puts advertisements between the results: a row with no words and nothing a result holds is not one.
+    .filter((_, li) => text($(li).text()) !== "" || $(li).find(RESULT_PARTS.join()).length > 0)
     .map((_, li) => {
       const el = $(li);
       const box = el.find(".diaryClinic").length ? el.find(".diaryClinic") : el;
@@ -374,9 +391,6 @@ function assertNotFailedAnswer(answer: AjaxAnswer, ...fragments: unknown[]): voi
     if (typeof fragment === "string") assertNotFailedPage(`<div>${fragment}</div>`);
   }
 }
-
-/** What only a result row holds. */
-const RESULT_PARTS = ["a.diaryButton", ".doctorName", ".clinicDetails", ".visitDateTime"];
 
 /** A search answer as rows; an empty result only when its fragment did not fail and was understood. `name` is what every row has. */
 function found(answer: AjaxAnswer, name: "doctor" | "clinic"): ReturnType<typeof parseDoctors> {
@@ -683,9 +697,9 @@ export class ClalitAppointments {
       if (!shown.date || shown.date.slice(3) !== wanted.slice(3)) {
         const monthly = await this.#read(`/Zimunet/AvailableVisit/GetMonthlyAvailableVisit?${query}`);
         const days = (monthly.data as { availableDays?: unknown } | null)?.availableDays;
-        if (!Array.isArray(days) || days.length === 0) assertNotFailedAnswer(monthly);
+        if (!Array.isArray(days) || days.length === 0 || !days.every((d) => typeof d === "string" && DAY_RE.test(d))) assertNotFailedAnswer(monthly);
         if (Array.isArray(days)) {
-          availableDays = (days as string[]).map(pad);
+          availableDays = calendarDays(days);
         } else {
           // Words in place of the days are the application saying there are none.
           const words = said(monthly);
