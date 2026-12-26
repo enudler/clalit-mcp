@@ -317,6 +317,10 @@ describe("exportAll", () => {
 
   test("an empty answer never replaces a list that had rows, and --only reruns one section", async () => {
     const { client } = fakeClient();
+    client.listRecords = async (_id, options) => {
+      options?.onUnconfirmedEmpty?.();
+      return [];
+    };
     const sink = new MemorySink();
     await sink.putJson("records/diagnoses/list.json", { data: [{ fields: { x: "1" } }, { fields: { x: "2" } }, { fields: { x: "3" } }] });
     const report = await exportAll(client, sink, { ...clock, only: ["diagnoses"] });
@@ -672,5 +676,102 @@ describe("exportAll with lists that are empty without confirmation", () => {
     const sink = new MemorySink();
     await exportAll(fakeClient().client, sink, { ...clock, includeExpired: false });
     expect(sink.json("prescriptions/list.json")).toMatchObject({ expiredLeftOut: true });
+  });
+});
+
+describe("exportAll: when an empty list replaces an earlier one", () => {
+  const RX = "prescriptions/list.json";
+  const LABS = "labs/list.json";
+  const ORDERS = "lab-orders/list.json";
+  const DOCS = "documents/visit_summaries/list.json";
+  const RECORDS = "records/imaging_clinics/list.json";
+
+  /** The fixture client, every list answering empty and confirmed. */
+  function none(): ExportClient {
+    const { client } = fakeClient();
+    const empty = async () => [];
+    return { ...client, listLabs: empty, listPrescriptions: empty, listLabOrders: empty, listDocuments: empty, listRecords: empty };
+  }
+
+  async function withData() {
+    const sink = new MemorySink();
+    await exportAll(fakeClient().client, sink, clock);
+    for (const rel of [LABS, RX, ORDERS, DOCS, RECORDS]) expect(sink.json(rel).data.length).toBeGreaterThan(0);
+    return sink;
+  }
+
+  test("a confirmed empty list replaces the earlier one when nothing was narrowed", async () => {
+    const sink = await withData();
+    const report = await exportAll(none(), sink, clock);
+    for (const rel of [LABS, RX, ORDERS, DOCS, RECORDS]) expect(sink.json(rel).data).toEqual([]);
+    expect(report.problems).toEqual([]);
+  });
+
+  test("unconfirmed empty labs and lab orders, and a prescriptions page that was not understood, change nothing", async () => {
+    const sink = await withData();
+    const before = [LABS, RX, ORDERS].map((rel) => sink.files.get(rel));
+    const unsure = async (options?: { onUnconfirmedEmpty?: () => void }) => {
+      options?.onUnconfirmedEmpty?.();
+      return [];
+    };
+    const shape = () => Promise.reject(new ParseError("PRESCRIPTIONS_LIST_SHAPE"));
+    const report = await exportAll({ ...none(), listLabs: unsure, listLabOrders: unsure, listPrescriptions: shape }, sink, clock);
+    expect([LABS, RX, ORDERS].map((rel) => sink.files.get(rel))).toEqual(before);
+    expect(report.problems.map((p) => p.where).sort()).toEqual([LABS, ORDERS, RX].sort());
+  });
+
+  test.each([{ fromDate: "01.01.2026" }, { toDate: "01.01.2026" }])("a narrowed run (%j) keeps labs, documents and records, and says why", async (range) => {
+    const sink = await withData();
+    const before = [LABS, DOCS, RECORDS].map((rel) => sink.files.get(rel));
+    const had = sink.json(DOCS).data.length;
+    const report = await exportAll(none(), sink, { ...clock, ...range });
+    expect([LABS, DOCS, RECORDS].map((rel) => sink.files.get(rel))).toEqual(before);
+    expect(report.problems.map((p) => p.where).sort()).toEqual([DOCS, LABS, "records/hospital_labs/list.json", RECORDS].sort());
+    expect(report.problems.find((p) => p.where === DOCS)!.what).toBe(`not replaced: a narrower range was asked for (--from/--to), so finding no rows does not cover the previous list of ${had} rows; it is kept`);
+    expect(report.unconfirmed).toEqual([]);
+    expect(sink.json(DOCS)).not.toHaveProperty("emptyUnconfirmed");
+    // Lab orders have no range.
+    expect(sink.json(ORDERS).data).toEqual([]);
+    expect(sink.files.get("README.md")).toContain("`list.json` is from an earlier export");
+    expect(sink.files.get("README.md")).not.toContain("laboratory results from");
+  });
+
+  test("a current-only run keeps the earlier prescriptions, and the README does not say they leave expired ones out", async () => {
+    const sink = await withData();
+    const before = sink.files.get(RX);
+    const report = await exportAll(none(), sink, { ...clock, includeExpired: false, only: ["prescriptions"] });
+    expect(sink.files.get(RX)).toBe(before);
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]!.what).toContain("--current-only");
+    const readme = sink.files.get("README.md") as string;
+    expect(readme).not.toContain("expired ones left out (");
+    expect(readme).toContain("is from that export");
+  });
+
+  test("narrowed and unconfirmed keeps the list for the unconfirmed reason; narrowed with no earlier file writes the empty list", async () => {
+    const sink = await withData();
+    const unsure = async (_id: string, options?: { onUnconfirmedEmpty?: () => void }) => {
+      options?.onUnconfirmedEmpty?.();
+      return [];
+    };
+    const report = await exportAll({ ...none(), listRecords: unsure }, sink, { ...clock, fromDate: "01.01.2026", only: ["imaging_clinics"] });
+    expect(report.problems[0]!.what).toContain("the previous list is kept");
+    expect(report.unconfirmed).toEqual([RECORDS]);
+
+    const fresh = new MemorySink();
+    const first = await exportAll(none(), fresh, { ...clock, fromDate: "01.01.2026", includeExpired: false });
+    for (const rel of [LABS, RX, DOCS, RECORDS]) expect(fresh.json(rel).data).toEqual([]);
+    expect(first.problems).toEqual([]);
+    await exportAll(fakeClient().client, fresh, clock);
+    expect(fresh.json(RX).data.length).toBeGreaterThan(0);
+  });
+
+  test("a lab order that cannot be read is filed and the export goes on", async () => {
+    const { client } = fakeClient();
+    const sink = new MemorySink();
+    const report = await exportAll({ ...client, getLabOrder: () => Promise.reject(new ParseError("LIST_PART_MISSING")) }, sink, clock);
+    expect(report.problems.every((p) => p.where.startsWith("lab-orders/details/"))).toBe(true);
+    expect(report.problems.length).toBeGreaterThan(0);
+    expect(sink.files.has(RECORDS)).toBe(true);
   });
 });
