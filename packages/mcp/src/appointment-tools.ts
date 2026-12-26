@@ -277,11 +277,26 @@ const ALL_TOOLS: Tool[] = [
 
 const FAMILY_GUIDANCE = "Pass a name as `member` to any other tool to act for that person.";
 
+/**
+ * The members of a gateway family answer, or undefined when it was not understood: a failed status or a
+ * missing list is not "no family". The log line carries counts only.
+ */
+export function gatewayFamilyMembers(result: { header?: { statusCode?: unknown }; body?: { family?: unknown } }): Array<{ firstName: string }> | undefined {
+  const rejected = (rule: string): undefined => void console.error(`[clalit-mcp] gateway family answer rejected: ${rule}`);
+  if (result.header?.statusCode !== 0) return rejected("the status code is not 0");
+  const members = result.body?.family;
+  if (!Array.isArray(members)) return rejected("there is no family list");
+  if (members.length === 0) return rejected("the family list is empty");
+  const unnamed = members.filter((m) => typeof m?.firstName !== "string" || !m.firstName.trim()).length;
+  if (unnamed) return rejected(`${unnamed} of ${members.length} members have no first name`);
+  return members as Array<{ firstName: string }>;
+}
+
 /** The family roster through the headless gateway, or undefined to fall back to the WebForms scrape. */
 async function familyFromGateway(): Promise<{ data: Array<{ name: string }>; guidance: string } | undefined> {
   const result = await tryGateway((gateway) => gateway.family());
-  if (!result) return undefined;
-  const members = result.body.family ?? [];
+  const members = result && gatewayFamilyMembers(result);
+  if (!members) return undefined;
   // Match the WebForms tabs this falls back to: they exist only when the account has linked members,
   // and then include the signed-in person; a solo account has no roster. So drop a lone self.
   const roster = members.length > 1 ? members : [];

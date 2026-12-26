@@ -120,6 +120,23 @@ describe("list_family_members: gateway with WebForms fallback", () => {
     expect(await names()).toEqual([]);
   });
 
+  test.each<[string, object, string]>([
+    ["a failed status", { header: { statusCode: 5 }, body: { family: [{ firstName: "MARK" }] } }, "the status code is not 0"],
+    ["no header status", { header: {}, body: { family: [{ firstName: "MARK" }] } }, "the status code is not 0"],
+    ["no body", { header: { statusCode: 0 } }, "there is no family list"],
+    ["no family", { header: { statusCode: 0 }, body: {} }, "there is no family list"],
+    ["a family that is no list", { header: { statusCode: 0 }, body: { family: { firstName: "MARK" } } }, "there is no family list"],
+    ["an empty family", { header: { statusCode: 0 }, body: { family: [] } }, "the family list is empty"],
+    ["a member without a first name", { header: { statusCode: 0 }, body: { family: [{ firstName: "MARK" }, { firstName: "" }, null] } }, "2 of 3 members have no first name"],
+  ])("%s falls back to the WebForms roster", async (_, answer, rule) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    gateway(async () => answer);
+    webforms(["WebKid"]);
+    expect(await names()).toEqual(["WebKid"]);
+    expect(log.mock.calls).toEqual([[`[clalit-mcp] gateway family answer rejected: ${rule}`]]);
+    log.mockRestore();
+  });
+
   test("a gateway failure falls back to the WebForms roster", async () => {
     gateway(async () => {
       throw new Error("gateway down");
