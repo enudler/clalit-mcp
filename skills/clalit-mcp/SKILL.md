@@ -65,13 +65,15 @@ npx tsx packages/cli/src/main.ts logout
 
 An error from a list means nothing was read. Never tell the user there are none (no allergies, diagnoses, medicines, results or visits) after an error; say the list could not be read and try again later. In an export, the same goes for every list named in `export-errors.json`.
 
+A list may say `emptyUnconfirmed: true` (on stderr without `--json`; in an export, under "Lists that came back empty without confirmation"). Never report "none" when it is set: say nothing could be confirmed and to check Clalit Online. `truncated: true` with `morePages: true` means the page links to further pages that are not read. `expiredLeftOut: true` on prescriptions means expired ones are not in the answer: ask with `--include-expired` before saying there is none. A document row with `noDocument: true` exists but has no PDF here and no ref: check Clalit Online for the file.
+
 Labs, prescriptions and records are read up to 40 pages per search. A cut answer says `truncated: true` (in `--json` and MCP answers; on stderr otherwise; in an export, under "Lists that are not complete" in its README). Never present a cut list as complete: say it is not, and ask for a narrower range to read the rest. For labs and records, give `oldestDateRead` as about how far back the list is complete. For prescriptions it is only the oldest medicine start date seen, not how far back the read reached: ask again in narrower date ranges that overlap, and drop repeats by `prescriptionNo`.
 
 A document or record list may say `truncated: true` with `fullPage: true`: a single day (`fullDays`), or `form17`, filled the portal's 10-row page. Say there may be more, that a narrower range will not show it, and to check Clalit Online.
 
 A hospital lab result asked for by date or test number fails with `SEVERAL_TESTS` when several tests match: ask which one is meant, or narrow it with the test number, section (`--section`) or date; never pick one yourself. Tests that share all three can only be read from an `export`.
 
-A per-hospital list (`hospital_summaries` documents; `hospital_labs`, `hospital_visits`, `imaging_hospitals` records) may say `incomplete: true` with `failedHospitals` (on stderr without `--json`; in an export, under "Lists that are not complete"). Never present it as complete, and never as "no records", also when it has no rows: name the hospitals that could not be read and suggest trying again later.
+A per-hospital list (`hospital_summaries` documents; `hospital_labs`, `hospital_visits`, `imaging_hospitals` records) may say `incomplete: true` with `failedHospitals` (on stderr without `--json`; in an export, under "Lists that are not complete"). Never present it as complete, and never as "no records", also when it has no rows: name the hospitals that could not be read and suggest trying again later. The hospitals failed with a temporary fault or a page that was not understood (`failedHospitalsRules` names the rule).
 
 Take `ref` and prescription row fields from list output. Do not invent tokens.
 

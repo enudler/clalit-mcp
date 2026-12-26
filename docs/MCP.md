@@ -38,13 +38,17 @@ Pharmacy visits (25–29) exist only with `CLALIT_ALLOW_PHARMACY=1`: they sign t
 28. `book_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `pharmacy`, `date`, `time`, optional `city`; preview, then `confirmation`
 29. `cancel_pharmacy_visit`: also needs `CLALIT_ALLOW_BOOKING=1`. `date`, `time`; preview, then `confirmation`
 
+### Empty and unread lists
+
+A lab, record, document or lab-order list with no rows and no known "no results" mark says `emptyUnconfirmed: true` with `emptyAdvice`: this does not mean there are none. A page that was not understood where this can be told is an error that starts with `LIST_` or ends in `_LIST_SHAPE`, naming the rule and counts only. `truncated: true` with `morePages: true` means the page links to further pages that are not read for this list. `list_prescriptions` without `includeExpired` says `expiredLeftOut: true` with `expiredAdvice`. A `list_documents` row with `noDocument: true` has no PDF here, so no `ref` and no `next`.
+
 ### Long histories
 
 `list_labs`, `list_prescriptions` and `list_records` read up to 40 pages per search. When that limit stops a read and the portal has more pages, the answer says `truncated: true`, with `oldestDateRead` (`dd.MM.yyyy`, when a row has a readable date) and `advice` to ask for a narrower range; `data` stays a plain list. For labs and records, with several searches (one per hospital, say), `oldestDateRead` is the newest of the cut searches' oldest dates. So the list is complete back to about that date, and older entries may be missing. For prescriptions, `oldestDateRead` is only the oldest medicine start date seen, not how far back the read reached (one long-running medicine can set it years early), so do not use it as `toDate`: ask again in narrower date ranges that overlap, and drop repeats by `prescriptionNo`. A complete answer has none of these keys.
 
 The document grids, and the record grids without a pager, show at most 10 rows per search, so a full page is split by date down to one day. When a single day still fills it, or `form17` (one page, no search) has 10 rows, `list_documents` and `list_records` say `truncated: true` with `fullPage: true`, `fullDays` (`dd.MM.yyyy`; not for `form17`) and `advice`: there may be more rows, a narrower range will not reach them, and Clalit Online is where to check.
 
-When `list_documents` (`hospital_summaries`) or `list_records` searches per hospital (`hospital_labs`, `hospital_visits`, `imaging_hospitals`) and Clalit answers some hospitals with its temporary fault, the other hospitals' rows are returned with `incomplete: true`, `failedHospitals` (names from the hospital menu) and `failedHospitalsAdvice`. Never present such a list as complete or as "no records", also when `data` is empty. When every hospital fails, the call is an error; it is also one, and the other hospitals are not asked, when the first 3 in the menu fail before any has answered.
+When `list_documents` (`hospital_summaries`) or `list_records` searches per hospital (`hospital_labs`, `hospital_visits`, `imaging_hospitals`) and Clalit answers some hospitals with its temporary fault or a page that was not understood (then `failedHospitalsRules` names the rule), the other hospitals' rows are returned with `incomplete: true`, `failedHospitals` (names from the hospital menu) and `failedHospitalsAdvice`. Never present such a list as complete or as "no records", also when `data` is empty. When every hospital fails, the call is an error; it is also one, and the other hospitals are not asked, when the first 3 in the menu fail before any has answered.
 
 Booking a specialist has not been verified against the live portal yet. Read the preview before confirming, and check `list_appointments` afterwards.
 
