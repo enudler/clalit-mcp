@@ -116,9 +116,14 @@ Optionally repeat the script with `--member NAME`; do not send the name.
 | `gateway family` gives rows, or is `skipped` | The validation is too strict |
 | The second export prints the same counts as the first | The keep or replace rule is wrong |
 
+The doctor search is tried for up to 5 specializations, one after another, until one has a doctor with a next free date; a refused one prints `APPOINTMENT`, and `specializations tried` is how many were asked.
+
+Seen on the real portal: a doctor search page with a banner row between the results (an `li.diary` holding only a link around an empty block). A row with no text and no result part is left out.
+
 Assumed, not seen on the real portal (the check covers only what the account has):
 
 - a doctor or Smile clinic search with no results still has an `h2`;
+- the calendar's `availableDays`, on the slots page and in the monthly answer, holds `d.M.yyyy` text;
 - the "no visits" row has no `.clinicDetails` and no date;
 - a member with no Smile services still gets the service select;
 - a lab order always lists a test, and its grid has `th` headings;

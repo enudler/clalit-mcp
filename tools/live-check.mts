@@ -47,18 +47,38 @@ await check("familyMembers", () => client.familyMembers(), length);
 await check("appointments.list", () => appointments.list(member), length);
 
 const specializations = await check("appointments.specializations", () => appointments.specializations(member), length);
-const specialization = specializations?.[0]?.code;
-const doctors = specialization ? await check("appointments.searchDoctors", () => appointments.searchDoctors(member, { specialization }), (r) => r.doctors.length) : skipped("appointments.searchDoctors");
+// The specialist slots read needs a doctor with a next free date, which is one with a diary to open.
+// A specialization the portal refuses, or one with no such doctor, is followed by the next, up to 5 in all.
+let specialist: { specialization: string; doctor: string; clinic: string } | undefined;
+let tried = 0;
+for (const { code } of (specializations ?? []).slice(0, 5)) {
+  tried++;
+  let refused = false;
+  const found = await check(
+    "appointments.searchDoctors",
+    () =>
+      appointments.searchDoctors(member, { specialization: code }).catch((err: unknown) => {
+        refused = err instanceof ClalitError && err.code === "APPOINTMENT";
+        throw err;
+      }),
+    (r) => r.doctors.length,
+  );
+  const doctor = found?.doctors.find((d) => d.nextAvailable);
+  if (doctor) specialist = { specialization: code, doctor: doctor.doctor, clinic: doctor.clinic };
+  // Any other failure is a finding, not a reason to try further.
+  if (doctor || (!found && !refused)) break;
+}
+if (tried) console.log(`specializations tried: ${tried}`);
+else skipped("appointments.searchDoctors");
 
 const services = await check("appointments.smileServices", () => appointments.smileServices(member), length);
 const service = services?.[0]?.code;
 const clinics = service ? await check("appointments.searchSmileClinics", () => appointments.searchSmileClinics(member, { service }), (r) => r.clinics.length) : skipped("appointments.searchSmileClinics");
 
 await check("appointments.slots family", () => appointments.slots(member, { kind: "family" }), (r) => r.slots.length);
-// A doctor with a next free date is one with a diary to open.
-const doctor = doctors?.doctors.find((d) => d.nextAvailable);
-if (specialization && doctor) {
-  await check("appointments.slots specialist", () => appointments.slots(member, { kind: "specialist", specialization, doctor: doctor.doctor, clinic: doctor.clinic }), (r) => r.slots.length);
+if (specialist) {
+  const target = { kind: "specialist" as const, ...specialist };
+  await check("appointments.slots specialist", () => appointments.slots(member, target), (r) => r.slots.length);
 } else skipped("appointments.slots specialist");
 const clinic = clinics?.clinics[0]?.clinic;
 if (service && clinic) await check("appointments.slots smile", () => appointments.slots(member, { kind: "smile", service, clinic }), (r) => r.slots.length);
