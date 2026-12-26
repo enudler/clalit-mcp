@@ -12,7 +12,7 @@ import { ClalitTransport } from "../src/transport.js";
 const HANDOVER = `${MYVISIT_ORIGIN}/ClalitMyVisit/#!/home/provider/94?organizationGuid=g&token=t&s=k`;
 const BUNDLE = `globalParams={ClalitOrganizationId:94,ApplicationName:'app',ApplicationAPIKey:'key',baseUrl:'${MYVISIT_API_ORIGIN}/CentralAPI'};`;
 
-function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean; serverError?: boolean; noVisitId?: boolean; listAfterWrite?: () => Response; writeTimesOut?: boolean } = {}) {
+function booking(options: { handover?: string; visit?: boolean; bookTakes?: boolean; cancelTakes?: boolean; captcha?: boolean; cancellable?: boolean; answerLost?: boolean; serverError?: boolean; noVisitId?: boolean; listAfterWrite?: () => Response; writeTimesOut?: boolean; answers?: Record<string, object> } = {}) {
   let visit = options.visit ?? false;
   const requests: string[] = [];
   const ok = (Results: unknown) => new Response(JSON.stringify({ Success: true, Results }), { headers: { "content-type": "application/json" } });
@@ -24,6 +24,7 @@ function booking(options: { handover?: string; visit?: boolean; bookTakes?: bool
       requests.push(path);
       if (path === "/DelegateLogin") return new Response(JSON.stringify("jwt"));
       if (init.headers?.authorization !== "JWT jwt" || init.headers["application-api-key"] !== "key") return new Response("", { status: 401 });
+      if (options.answers?.[path]) return new Response(JSON.stringify({ Success: true, ...options.answers[path] }));
       if (path === "/LocationSearch") {
         return ok([
           { LocationId: 1, LocationName: "מרפאת מערב", Address1: "A 1 ", City: "רמת גן " },
@@ -121,6 +122,8 @@ test("the debug folder gets no sign-in material: no hand-over page, nothing from
   }
 });
 
+const writes = (requests: string[]) => requests.filter((r) => /^\/Appointment(Set|Cancel)$/.test(r));
+
 describe("pharmacy visits", () => {
   test("a preview sends no booking; the confirmed booking is sent once and checked against the visits list", async () => {
     const b = booking();
@@ -188,7 +191,6 @@ describe("pharmacy visits", () => {
   });
 
   const raw = (body: unknown, status = 200) => () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
-  const writes = (requests: string[]) => requests.filter((r) => /^\/Appointment(Set|Cancel)$/.test(r));
 
   test.each([
     ["no Results", raw({ Success: true })],
@@ -237,5 +239,65 @@ describe("pharmacy visits", () => {
       expect(err?.message).not.toMatch(/Try again|stable network/);
       expect(writes(b.requests)).toHaveLength(1);
     }
+  });
+});
+
+describe("pharmacy answers that were not understood", () => {
+  const location = { LocationId: 1, LocationName: "מרפאת מערב", City: "רמת גן" };
+  const day = { calendarDate: "2026-12-21T00:00:00", calendarId: 5 };
+  const visit = { VisitId: 9, OrganizationId: 94, ReferenceDate: "2026-12-21T08:05:00", LocationName: "MARK" };
+  const search = (p: ClalitPharmacy) => p.search(undefined, "x");
+  const slots = (p: ClalitPharmacy) => p.slots(undefined, where);
+  const list = (p: ClalitPharmacy) => p.list();
+  const reads = [
+    { path: "/LocationSearch", kind: "(pharmacy)", run: search },
+    { path: "/LocationSearch", kind: "(pharmacy)", run: slots },
+    { path: "/LocationGetServices", kind: "(pharmacy service)", run: slots },
+    { path: "/SearchAvailableDates", kind: "(pharmacy day)", run: slots },
+    { path: "/SearchAvailableSlots", kind: "(pharmacy time)", run: slots },
+    { path: "/VisitGetFuture", kind: "(pharmacy visit)", run: list },
+  ];
+
+  const failure = async (path: string, body: object, run: (p: ClalitPharmacy) => Promise<unknown>) => {
+    const err = await run(booking({ answers: { [path]: body } }).pharmacy).then(() => undefined, (e: Error & { code?: string }) => e);
+    expect(err?.message).not.toContain("MARK");
+    return err;
+  };
+
+  test.each(reads)("$path without its list is an error", async ({ path, run }) => {
+    for (const body of [{}, { Results: null }, { Results: {} }]) {
+      expect(await failure(path, body, run)).toMatchObject({ code: "LIST_PART_MISSING", message: expect.stringContaining("pharmacy results list") });
+    }
+    expect(await failure(path, { Results: [null] }, run)).toMatchObject({ code: "LIST_UNREAD_ROWS" });
+  });
+
+  test.each<[string, string, object, (p: ClalitPharmacy) => Promise<unknown>]>([
+    ["/LocationSearch", "(pharmacy)", { ...location, LocationId: undefined }, search],
+    ["/LocationSearch", "(pharmacy)", { ...location, LocationName: " " }, search],
+    ["/LocationGetServices", "(pharmacy service)", { ServiceID: 7 }, slots],
+    ["/SearchAvailableDates", "(pharmacy day)", { ...day, calendarId: undefined }, slots],
+    ["/SearchAvailableDates", "(pharmacy day)", { ...day, calendarDate: "MARK" }, slots],
+    ["/SearchAvailableSlots", "(pharmacy time)", { time: 485 }, slots],
+    ["/VisitGetFuture", "(pharmacy visit)", { ...visit, VisitId: undefined }, list],
+    ["/VisitGetFuture", "(pharmacy visit)", { ...visit, OrganizationId: undefined, OrganisationId: 94 }, list],
+    ["/VisitGetFuture", "(pharmacy visit)", { ...visit, ReferenceDate: undefined }, list],
+    ["/VisitGetFuture", "(pharmacy visit)", { ...visit, ReferenceDate: "2026-12-21" }, list],
+    ["/VisitGetFuture", "(pharmacy visit)", { ...visit, LocationName: undefined }, list],
+  ])("%s with a row lacking a field %s is an error: %j", async (path, kind, row, run) => {
+    expect(await failure(path, { Results: [row] }, run)).toMatchObject({ code: "LIST_UNREAD_ROWS", message: expect.stringContaining(`1 of 1 entries could not be read ${kind}`) });
+  });
+
+  test("an empty list is none", async () => {
+    const none = (path: string) => booking({ answers: { [path]: { Results: [] } } }).pharmacy;
+    expect(await search(none("/LocationSearch"))).toEqual({ pharmacies: [], more: false });
+    expect(await list(none("/VisitGetFuture"))).toEqual([]);
+    expect(await slots(none("/SearchAvailableDates"))).toMatchObject({ availableDays: [], times: [] });
+    expect(await slots(none("/SearchAvailableSlots"))).toMatchObject({ times: [] });
+  });
+
+  test("nothing is booked when the check for an existing visit fails", async () => {
+    const b = booking({ answers: { "/VisitGetFuture": { Results: null } } });
+    await expect(b.pharmacy.book(undefined, where, when, true)).rejects.toMatchObject({ code: "LIST_PART_MISSING" });
+    expect(writes(b.requests)).toEqual([]);
   });
 });

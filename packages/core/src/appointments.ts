@@ -9,9 +9,11 @@
  * date, time and doctor and is resolved again inside the same call.
  */
 import * as cheerio from "cheerio";
+import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "./constants.js";
 import { ClalitError, ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 import { FamilyError, type FamilyScope } from "./family.js";
+import { checkList, listError } from "./list-check.js";
 import type { ClalitTransport } from "./transport.js";
 import { assertPageStatus, readPage, readText } from "./transport.js";
 import { assertNotFailedPage } from "./webforms.js";
@@ -36,6 +38,8 @@ const CANCEL_DIALOG_PATH = /^\/Zimunet\/Visit\/ShowCancelVisit\/[\w-]+$/;
 const SLOTS_PAGE_PATH = /^\/Zimunet\/AvailableVisit\/(Index|Smile)\/[\w-]+$/;
 
 const DATE_RE = /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/;
+/** A whole entry of a calendar's `availableDays`. */
+const DAY_RE = /^\d{1,2}\.\d{1,2}\.\d{4}$/;
 
 export class AppointmentError extends ClalitError {
   constructor(message: string) {
@@ -169,42 +173,75 @@ export function parseGreetingName(html: string): string {
 
 type LinkedVisit = Visit & { cancelLink?: string };
 
+/** What only a visit holds. The "no visits" row has none of these, and no date. */
+const VISIT_PARTS = ".visitDateTime, .doctorName, .professionName, .futureVisitLeftColumn, .clinicDetails, a.cancelVisitButton";
+const TIME_RE = /^\d{2}:\d{2}$/;
+
 export function parseVisits(html: string): LinkedVisit[] {
   const $ = cheerio.load(html);
-  return $("#futureVisitsSection li.visit")
-    .map((_, li) => {
-      const el = $(li);
-      const when = el.find("span.visitDateTime").map((__, s) => text($(s).text())).get();
-      const details = el.find(".futureVisitLeftColumn div.clinicDetails").map((__, d) => text($(d).text())).get();
-      const address = details.find((d) => d.startsWith("כתובת"));
-      const phone = text(el.find(".clinicTelephone").first().text());
-      const cancelLink = el.find("a.cancelVisitButton").attr("data-action-link");
-      return {
-        date: pad(when[0] ?? ""),
-        time: when[1] ?? "",
-        doctor: text(el.find(".doctorName").first().text()),
-        profession: text(el.find(".professionName").first().text()),
-        clinic: text(el.find("a.clinicDetails").first().text()),
-        ...(address ? { address: afterColon(address) } : {}),
-        ...(phone ? { phone } : {}),
-        canCancel: Boolean(cancelLink),
-        ...(cancelLink ? { cancelLink } : {}),
-      };
-    })
-    .get()
-    // An empty list is one `li.visit` holding a "no visits" message.
-    .filter((v) => v.date);
+  const section = $("#futureVisitsSection");
+  if (!section.length) {
+    assertNotFailedPage(html);
+    throw listError({ code: "LIST_PART_MISSING", part: "visits section" });
+  }
+  const holdsVisit = (el: ReturnType<typeof $>): boolean => el.find(VISIT_PARTS).length > 0 || DATE_RE.test(el.text());
+  const visits: LinkedVisit[] = [];
+  let unread = 0;
+  const seen: AnyNode[] = [];
+  section.find("li").each((_, li) => {
+    const el = $(li);
+    // One entry is counted once: what is inside a row read already, or around a visit row, is not another.
+    if (el.find("li.visit").length || el.parents("li").toArray().some((p) => seen.includes(p))) return;
+    if (!el.hasClass("visit")) {
+      if (holdsVisit(el)) {
+        unread++;
+        seen.push(li);
+      }
+      return;
+    }
+    seen.push(li);
+    const when = el.find("span.visitDateTime").map((__, s) => text($(s).text())).get();
+    const [date = "", time = ""] = when;
+    if (!DATE_RE.test(date) || !TIME_RE.test(time)) {
+      if (holdsVisit(el)) unread++;
+      return;
+    }
+    const details = el.find(".futureVisitLeftColumn div.clinicDetails").map((__, d) => text($(d).text())).get();
+    const address = details.find((d) => d.startsWith("כתובת"));
+    const phone = text(el.find(".clinicTelephone").first().text());
+    const cancelLink = el.find("a.cancelVisitButton").attr("data-action-link");
+    visits.push({
+      date: pad(date),
+      time,
+      doctor: text(el.find(".doctorName").first().text()),
+      profession: text(el.find(".professionName").first().text()),
+      clinic: text(el.find("a.clinicDetails").first().text()),
+      ...(address ? { address: afterColon(address) } : {}),
+      ...(phone ? { phone } : {}),
+      canCancel: Boolean(cancelLink),
+      ...(cancelLink ? { cancelLink } : {}),
+    });
+  });
+  const outside = section.clone();
+  outside.find("li").remove();
+  if (holdsVisit(outside)) unread++;
+  if (unread) assertNotFailedPage(html);
+  checkList({ rows: visits.length, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: unread + visits.length, kind: "visit" }] });
+  return visits;
 }
 
 type LinkedSlot = Slot & { link: string; direct: boolean };
 
-/** Slots of one day: the `#queues` block of a slots page, or the fragment the day and month calls answer with. */
-export function parseSlots(html: string): { date?: string; slots: LinkedSlot[] } {
+/**
+ * Slots of one day: the `#queues` block of a slots page, or the fragment the day and month calls answer with.
+ * `unread` counts what reads as a slot and could not be listed, of `of`.
+ */
+export function parseSlots(html: string): { date?: string; slots: LinkedSlot[]; unread: number; of: number } {
   const $ = cheerio.load(html);
   const scope = $("#queues").length ? $("#queues") : $("body");
   const header = DATE_RE.exec(scope.find("header").first().text());
-  const slots = scope
-    .find("li[data-doctor-license]")
+  const rows = scope.find("li[data-doctor-license]");
+  const slots = rows
     .map((_, li) => {
       const el = $(li);
       const a = el.find("a[data-action-link]").first();
@@ -221,7 +258,25 @@ export function parseSlots(html: string): { date?: string; slots: LinkedSlot[] }
     })
     .get()
     .filter((s) => s.time && s.link);
-  return { ...(header ? { date: pad(header[0]) } : {}), slots };
+  // With no rows at all, what a row holds tells that they were renamed.
+  const stray = rows.length
+    ? 0
+    : Math.max(...[".doctorName", "a.createVisitButton, a.selectVisitType, a[data-action-link*='AvailableVisit']"].map((s) => scope.find(s).length));
+  // Slots under no readable day cannot be told to be of any day.
+  const unread = header ? rows.length - slots.length + stray : rows.length + stray;
+  return { ...(header ? { date: pad(header[0]) } : {}), slots, unread, of: rows.length + stray };
+}
+
+/** Throws for slots that could not be read; the caller has checked for a failed page first. */
+function checkSlots({ slots, unread, of }: ReturnType<typeof parseSlots>): void {
+  checkList({ rows: slots.length, unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of, kind: "slot" }] });
+}
+
+/** A calendar's days as dd.MM.yyyy. One that is not a date is an error: left out, it would read as a day with nothing free. */
+function calendarDays(entries: unknown[]): string[] {
+  const days = entries.filter((e): e is string => typeof e === "string" && DAY_RE.test(e));
+  checkList({ rows: days.length, unread: [{ code: "LIST_UNREAD_ROWS", count: entries.length - days.length, of: entries.length, kind: "calendar day" }] });
+  return days.map(pad);
 }
 
 interface SlotsContext {
@@ -235,11 +290,18 @@ interface SlotsContext {
 
 export function parseSlotsContext(html: string): SlotsContext {
   const $ = cheerio.load(html);
-  const days = /availableDays:\s*\[([^\]]*)\]/.exec(html)?.[1] ?? "";
+  const days = /availableDays:\s*\[([^\]]*)\]/.exec(html)?.[1];
   const professionType = /professionType:\s*'(\w+)'/.exec(html)?.[1];
   if (!professionType || !$("#queues").length) {
     throw new ParseError("NO_SLOTS_PAGE", text($("#messagesContainer, #availableVisitsMessage, .content").text()) || "The portal did not open a slots page.");
   }
+  if (days === undefined) {
+    assertNotFailedPage(html);
+    throw listError({ code: "LIST_PART_MISSING", part: "slots calendar" });
+  }
+  // The entries of the script's array, unquoted; a trailing comma adds none.
+  const entries = days.split(",").map((d) => d.trim()).filter(Boolean).map((d) => d.replace(/^(['"])(.*)\1$/, "$2"));
+  if (!entries.every((d) => DAY_RE.test(d))) assertNotFailedPage(html);
   const clinic = text($("#availableVisitsClinicDetails").text());
   const message = text($("#availableVisitsMessage").text());
   return {
@@ -247,29 +309,42 @@ export function parseSlotsContext(html: string): SlotsContext {
     ...(clinic ? { clinic } : {}),
     visitId: /visitId:\s*'([\w-]+)'/.exec(html)?.[1] ?? NO_VISIT,
     professionType,
-    availableDays: [...days.matchAll(/\d{1,2}\.\d{1,2}\.\d{4}/g)].map((m) => pad(m[0])),
+    availableDays: calendarDays(entries),
     ...(message ? { message } : {}),
   };
 }
 
-export function parseSpecializations(html: string): { items: Array<Specialization & { group: string }>; defaultCity: string } {
+export function parseSpecializations(html: string): {
+  items: Array<Specialization & { group: string }>;
+  defaultCity: string;
+  /** All the select's options, the placeholder included; 0 when there is no select. */
+  options: number;
+  /** Options other than the placeholder that have no name. */
+  unnamed: number;
+} {
   const $ = cheerio.load(html);
-  const items = $("#SelectedSpecializationCode option")
+  const all = $("#SelectedSpecializationCode option")
     .map((_, o) => {
       const groups = /\d+/.exec($(o).attr("data-groups") ?? "");
       return { code: $(o).attr("value") ?? "", name: text($(o).text()), group: groups?.[0] ?? "0" };
     })
-    .get()
-    .filter((s) => s.code !== "0" && s.name);
-  return { items, defaultCity: $("#SelectedCityName").attr("value") ?? "" };
+    .get();
+  const real = all.filter((s) => s.code !== "0");
+  const items = real.filter((s) => s.name);
+  return { items, defaultCity: $("#SelectedCityName").attr("value") ?? "", options: all.length, unnamed: real.length - items.length };
 }
 
 type LinkedDoctor = DoctorResult & { link?: string };
+
+/** What only a result row holds. */
+const RESULT_PARTS = ["a.diaryButton", ".doctorName", ".professionName", ".clinicDetails", ".visitDateTime"];
 
 /** A specialist search lists doctors; a Clalit Smile search lists clinics in the same rows, with no doctor and no `.diaryClinic` wrapper. */
 export function parseDoctors(fragment: string): { summary: string; doctors: LinkedDoctor[] } {
   const $ = cheerio.load(fragment);
   const doctors = $("li.diary")
+    // The portal puts advertisements between the results: a row with no words and nothing a result holds is not one.
+    .filter((_, li) => text($(li).text()) !== "" || $(li).find(RESULT_PARTS.join()).length > 0)
     .map((_, li) => {
       const el = $(li);
       const box = el.find(".diaryClinic").length ? el.find(".diaryClinic") : el;
@@ -317,10 +392,23 @@ function assertNotFailedAnswer(answer: AjaxAnswer, ...fragments: unknown[]): voi
   }
 }
 
-/** A search answer as rows; an empty result only when its fragment did not fail. */
-function found(answer: AjaxAnswer): ReturnType<typeof parseDoctors> {
-  const result = typeof answer.data === "string" ? parseDoctors(answer.data) : { summary: said(answer), doctors: [] };
-  if (result.doctors.length === 0) assertNotFailedAnswer(answer);
+/** A search answer as rows; an empty result only when its fragment did not fail and was understood. `name` is what every row has. */
+function found(answer: AjaxAnswer, name: "doctor" | "clinic"): ReturnType<typeof parseDoctors> {
+  if (typeof answer.data !== "string") {
+    assertNotFailedAnswer(answer);
+    const words = said(answer);
+    if (!words) throw listError({ code: "LIST_PART_MISSING", part: "search results" });
+    return { summary: words, doctors: [] };
+  }
+  const result = parseDoctors(answer.data);
+  const rows = result.doctors.length;
+  const unnamed = result.doctors.filter((d) => !d[name]).length;
+  const $ = cheerio.load(answer.data);
+  const stray = rows ? 0 : Math.max(...RESULT_PARTS.map((s) => $(s).length));
+  const noSummary = !rows && !$("h2").toArray().some((h) => text($(h).text()));
+  if (!rows || unnamed) assertNotFailedAnswer(answer);
+  if (unnamed || stray) throw listError({ code: "LIST_UNREAD_ROWS", count: unnamed || stray, of: rows || stray, kind: "search result" });
+  if (noSummary) throw listError({ code: "LIST_PART_MISSING", part: "search summary" });
   return result;
 }
 
@@ -491,7 +579,9 @@ export class ClalitAppointments {
   async #form(path: string): Promise<ReturnType<typeof parseSpecializations>> {
     const page = await this.#page(path);
     const form = parseSpecializations(page);
-    if (form.items.length === 0) assertNotFailedPage(page);
+    if (form.items.length === 0 || form.unnamed) assertNotFailedPage(page);
+    if (!form.options) throw listError({ code: "LIST_PART_MISSING", part: "search form" });
+    checkList({ rows: form.items.length, unread: [{ code: "LIST_UNREAD_ROWS", count: form.unnamed, of: form.items.length + form.unnamed, kind: "form option" }] });
     return form;
   }
 
@@ -595,7 +685,9 @@ export class ClalitAppointments {
     const page = await this.#page(path);
     const context = parseSlotsContext(page);
     let shown = parseSlots(page);
-    if (shown.slots.length === 0) assertNotFailedPage(page);
+    if (shown.slots.length === 0 || shown.unread) assertNotFailedPage(page);
+    checkSlots(shown);
+    let message = context.message;
     let availableDays = context.availableDays;
     const wanted = date ? pad(date) : undefined;
     if (wanted && wanted !== shown.date) {
@@ -604,19 +696,33 @@ export class ClalitAppointments {
       const query = `id=${context.visitId}&professionType=${context.professionType}&month=${Number(month)}&year=${year}&isUpdateVisit=False`;
       if (!shown.date || shown.date.slice(3) !== wanted.slice(3)) {
         const monthly = await this.#read(`/Zimunet/AvailableVisit/GetMonthlyAvailableVisit?${query}`);
-        availableDays = ((monthly.data as { availableDays?: string[] } | null)?.availableDays ?? []).map(pad);
-        if (availableDays.length === 0) assertNotFailedAnswer(monthly);
+        const days = (monthly.data as { availableDays?: unknown } | null)?.availableDays;
+        if (!Array.isArray(days) || days.length === 0 || !days.every((d) => typeof d === "string" && DAY_RE.test(d))) assertNotFailedAnswer(monthly);
+        if (Array.isArray(days)) {
+          availableDays = calendarDays(days);
+        } else {
+          // Words in place of the days are the application saying there are none.
+          const words = said(monthly);
+          if (!words) throw listError({ code: "LIST_PART_MISSING", part: "monthly days" });
+          availableDays = [];
+          message = words;
+        }
       }
-      shown = { date: wanted, slots: [] };
+      shown = { date: wanted, slots: [], unread: 0, of: 0 };
       if (availableDays.includes(wanted)) {
         const daily = await this.#read(`/Zimunet/AvailableVisit/GetDailyAvailableVisit?${query}&day=${Number(day)}`);
         if (!daily.data) {
           assertNotFailedAnswer(daily);
           throw new ParseError("NO_DAILY_SLOTS", "The appointments application answered with no data for that day, so no slots were read. This does not mean there are none.");
         }
-        const { dailyAvailableVisits } = daily.data as { dailyAvailableVisits?: string };
-        const parsed = parseSlots(dailyAvailableVisits ?? "");
-        if (parsed.slots.length === 0) assertNotFailedAnswer(daily, dailyAvailableVisits);
+        const { dailyAvailableVisits } = daily.data as { dailyAvailableVisits?: unknown };
+        if (typeof dailyAvailableVisits !== "string") {
+          assertNotFailedAnswer(daily);
+          throw listError({ code: "LIST_PART_MISSING", part: "daily slots" });
+        }
+        const parsed = parseSlots(dailyAvailableVisits);
+        if (parsed.slots.length === 0 || parsed.unread) assertNotFailedAnswer(daily, dailyAvailableVisits);
+        checkSlots(parsed);
         if (parsed.date === wanted) shown = parsed;
       }
     }
@@ -628,7 +734,7 @@ export class ClalitAppointments {
       ...(shown.date ? { date: shown.date } : {}),
       availableDays,
       slots: shown.slots.map((s) => (s.doctor ? s : { ...s, doctor: context.title })),
-      ...(context.message ? { message: context.message } : {}),
+      ...(message ? { message } : {}),
     };
   }
 
@@ -646,9 +752,9 @@ export class ClalitAppointments {
     });
     // The first answer is checked even when a later page is asked for: paging follows the search it came from.
     const first = await this.#read(SEARCH_DIARIES, body);
-    const result = found(first);
+    const result = found(first, "doctor");
     if (!query.page || query.page <= 1) return result;
-    return found(await this.#read(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`));
+    return found(await this.#read(`/Zimunet/Diary/Paging?pageNumber=${Math.trunc(query.page)}`), "doctor");
   }
 
   async #searchSmile(query: SmileSearch): Promise<{ summary: string; pages: number; clinics: Array<SmileClinic & { link?: string }> }> {
@@ -662,9 +768,9 @@ export class ClalitAppointments {
       IsShowClinicsFromAreaCity: "1",
     });
     const first = await this.#read(SEARCH_SMILE, body);
-    let result = found(first);
+    let result = found(first, "clinic");
     const pages = Math.max(1, ...[...String(first.data).matchAll(/SmileClinic\/Paging\?pageNumber=(\d+)/g)].map((m) => Number(m[1])));
-    if (query.page && query.page > 1) result = found(await this.#read(`/Zimunet/SmileClinic/Paging?pageNumber=${Math.trunc(query.page)}`));
+    if (query.page && query.page > 1) result = found(await this.#read(`/Zimunet/SmileClinic/Paging?pageNumber=${Math.trunc(query.page)}`), "clinic");
     const { summary, doctors } = result;
     return { summary, pages, clinics: doctors.map(({ doctor: _, profession: __, ...clinic }) => clinic) };
   }

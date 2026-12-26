@@ -233,17 +233,27 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   let stopped = false;
   let withoutDocument = 0;
   const wanted = (id: string) => !options.only || options.only.includes(id);
+  // Asked of `options`: the local dates are always filled.
+  const dateRange = options.fromDate !== undefined || options.toDate !== undefined ? "--from/--to" : undefined;
+  /** Lists kept from an earlier run because this one asked for less: the README must not describe them with this run's options. */
+  const keptNarrower = new Set<string>();
   /**
-   * Writes a list, unless it came back empty where an earlier run had rows: a portal hiccup must not erase an archive.
-   * `marks` say what this run could not read; a kept list gets them too.
+   * Writes a list, unless it came back empty where an earlier run had rows and either nothing confirms "none"
+   * (`unconfirmed`, or `marks`: what this run could not read) or this run asked for less (`narrower`, the option
+   * that did): a portal hiccup or a narrow question must not erase an archive. A kept list gets the marks too.
    */
-  const putList = async (rel: string, rows: unknown[], value: unknown, marks?: Record<string, unknown>): Promise<boolean> => {
-    if (rows.length === 0 && sink.readJson && (await sink.exists(rel))) {
+  const putList = async (rel: string, rows: unknown[], value: unknown, { marks, unconfirmed: unsure, narrower }: { marks?: Record<string, unknown> | undefined; unconfirmed?: boolean; narrower?: string | undefined }): Promise<boolean> => {
+    if (rows.length === 0 && (marks || unsure || narrower) && sink.readJson && (await sink.exists(rel))) {
       const previous = (await sink.readJson(rel).catch(() => undefined)) as { data?: unknown[] } | undefined;
       if (Array.isArray(previous?.data) && previous.data.length > 0) {
         if (marks) await sink.putJson(rel, { ...previous, ...marks });
         count(rel);
-        problem(rel, `the portal answered with no rows where the previous run had ${previous.data.length}; the previous list is kept`);
+        const had = previous.data.length;
+        if (marks || unsure) problem(rel, `the portal answered with no rows where the previous run had ${had}; the previous list is kept`);
+        else {
+          keptNarrower.add(rel);
+          problem(rel, `not replaced: a narrower range was asked for (${narrower}), so finding no rows does not cover the previous list of ${had} rows; it is kept`);
+        }
         return false;
       }
     }
@@ -264,7 +274,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       labs = await client.listLabs({ fromDate, toDate, onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { empty = true; } });
       archived = labs.map(withoutToken);
       noteEmpty("labs/list.json", empty);
-      if (await putList("labs/list.json", archived, wrap("lab-list", archived, { range: { fromDate, toDate }, ...marked(cut), ...unconfirmedFields(empty) }))) {
+      if (await putList("labs/list.json", archived, wrap("lab-list", archived, { range: { fromDate, toDate }, ...marked(cut), ...unconfirmedFields(empty) }), { unconfirmed: empty, narrower: dateRange })) {
         log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
         noteCut("labs/list.json", cut);
       }
@@ -331,9 +341,12 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       let cut: Truncation | undefined;
       const includeExpired = options.includeExpired ?? true;
       const rx = await client.listPrescriptions({ includeExpired, onTruncated: (c) => { cut = c; } });
-      await putJson("prescriptions/list.json", wrap("prescription-list", rx, { ...marked(cut), ...expiredFields(includeExpired) }));
-      log(`  ${rx.length} prescriptions`);
-      noteCut("prescriptions/list.json", cut);
+      // The reader throws for an empty list without the portal's mark, so an empty one here is confirmed.
+      const narrower = includeExpired ? undefined : "--current-only leaves expired prescriptions out";
+      if (await putList("prescriptions/list.json", rx, wrap("prescription-list", rx, { ...marked(cut), ...expiredFields(includeExpired) }), { narrower })) {
+        log(`  ${rx.length} prescriptions`);
+        noteCut("prescriptions/list.json", cut);
+      }
     } catch (e) {
       if (e instanceof ReauthenticationRequired) throw e;
       problem("prescriptions/list.json", e);
@@ -350,7 +363,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       const orders = await client.listLabOrders({ onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { empty = true; } });
       const listed = orders.map(withoutToken);
       noteEmpty("lab-orders/list.json", empty);
-      if (await putList("lab-orders/list.json", listed, wrap("lab-order-list", listed, { ...marked(cut), ...unconfirmedFields(empty) }))) {
+      if (await putList("lab-orders/list.json", listed, wrap("lab-order-list", listed, { ...marked(cut), ...unconfirmedFields(empty) }), { unconfirmed: empty })) {
         log(`  ${orders.length} lab orders`);
         noteCut("lab-orders/list.json", cut);
       }
@@ -400,7 +413,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         );
         const unread = unreadMarks(failed);
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
-        const written = await putList(`${folder}/list.json`, rows, wrap("document-list", listed, { title: source.title, ...marked(cut), ...unread, ...unconfirmedFields(empty) }), unread);
+        const written = await putList(`${folder}/list.json`, rows, wrap("document-list", listed, { title: source.title, ...marked(cut), ...unread, ...unconfirmedFields(empty) }), { marks: unread, unconfirmed: empty, narrower: dateRange });
         noteFailed(`${folder}/list.json`, failed);
         if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "document" : "documents"}`);
@@ -515,7 +528,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         const unread = unreadMarks(failed);
         const marks = { ...marked(cut), ...unread };
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
-        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks, ...unconfirmedFields(empty) }), unread);
+        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks, ...unconfirmedFields(empty) }), { marks: unread, unconfirmed: empty, narrower: dateRange });
         noteFailed(`${folder}/list.json`, failed);
         if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "row" : "rows"}`);
@@ -558,7 +571,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   }
 
   await sink.putJson("export-errors.json", problems);
-  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, incomplete, unconfirmed, includeExpired: options.includeExpired ?? true, stopped, fromDate, toDate, documents, withoutDocument }));
+  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, incomplete, unconfirmed, includeExpired: options.includeExpired ?? true, stopped, fromDate, toDate, documents, withoutDocument, keptNarrower }));
   await sink.putText("CLAUDE.md", "This folder's instructions are in README.md, beside this file:\n\n@README.md\n");
   await sink.putText("AGENTS.md", "Read README.md, beside this file, before anything else, and follow it: it is this folder's\ninstructions — what the export holds, what it lacks and how its records are shaped.\n");
   return { folders, problems, truncated, incomplete, unconfirmed, stopped, withoutDocument };
@@ -626,7 +639,7 @@ ${failedLines.join("\n")}
 ${[cutText, fullText, linkLines.length ? `These pages link to further pages that were not read.\n\n${linkLines.join("\n")}\n` : "", failedText].filter(Boolean).join("\n")}`;
 }
 
-function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; unconfirmed: string[]; includeExpired: boolean; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
+function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; unconfirmed: string[]; includeExpired: boolean; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number; keptNarrower: Set<string> }): string {
   const has = (f: string) => (r.folders[f] ?? 0) > 0;
   const failedIn = new Set(r.problems.map((p) => p.where.split("/")[0]));
   const missing = ["labs", "prescriptions", "lab-orders", "documents", "records"].filter((f) => !has(f));
@@ -657,8 +670,9 @@ ${r.unconfirmed.map((w) => `- \`${w}\``).join("\n")}
 
 ## What is here
 ${has("labs") ? `
-**\`labs/\`** · ${files(r.folders.labs)} — laboratory results from ${r.fromDate} to ${r.toDate} (the range asked of the
-portal; the portal's own default is far shorter). \`list.json\` is ${r.truncated.some((t) => t.where === "labs/list.json") ? 'the results list as far as it was read, not every row (see "Lists that are not complete")' : "every row of the results list"} (\`data[]\`: \`date\`,
+**\`labs/\`** · ${files(r.folders.labs)} — laboratory results${r.keptNarrower.has("labs/list.json") ? `. \`list.json\` is from an earlier export: this run asked for a
+narrower range and found no rows. It is the results list` : ` from ${r.fromDate} to ${r.toDate} (the range asked of the
+portal; the portal's own default is far shorter). \`list.json\` is ${r.truncated.some((t) => t.where === "labs/list.json") ? 'the results list as far as it was read, not every row (see "Lists that are not complete")' : "every row of the results list"}`} (\`data[]\`: \`date\`,
 \`name\` (the lab section), \`doctor\`, \`testNumber\`, \`summary\`, \`hasDetail\`, \`ref\`).
 \`details/<date>_<id>_<name>.json\` is one result:
 \`data.analytes[]\` with \`name\`, \`result\` (the text as shown, unit included: \`113 %\`, \`0.52 Negative\`, \`FEW\`),
@@ -670,7 +684,7 @@ flag to mean normal), and \`turnaround\`, \`explanation\`, \`compare\` when the 
 ${has("prescriptions") ? `
 **\`prescriptions/\`** · ${files(r.folders.prescriptions)} — \`list.json\`: prescriptions with their medicines
 (\`prescriptionNo\`, \`prescriberName\` when shown, \`medicines[]\` with \`medicineId\`, \`medicineName\`, \`medicineFormName\`,
-\`medicineStartDate\`), ${r.includeExpired ? "expired ones included" : "expired ones left out (not asked for; export again without --current-only)"}. A prescription says what was prescribed, not what is taken.` : ""}
+\`medicineStartDate\`), ${r.keptNarrower.has("prescriptions/list.json") ? "as an earlier export wrote them: \`list.json\` is from that export, as this run asked for current ones only and found none" : r.includeExpired ? "expired ones included" : "expired ones left out (not asked for; export again without --current-only)"}. A prescription says what was prescribed, not what is taken.` : ""}
 ${has("lab-orders") ? `
 **\`lab-orders/\`** · ${files(r.folders["lab-orders"])} — \`list.json\`: referrals for laboratory tests (\`issuanceDate\`,
 \`referer\`, \`validTo\`); \`details/\`: the tests each order lists (\`data.items[]\`).` : ""}

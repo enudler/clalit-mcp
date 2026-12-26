@@ -26,7 +26,28 @@ export type UnreadKind =
   | "referral link outside a referral"
   | "referral service table"
   | "visit link"
-  | "recommendation";
+  | "recommendation"
+  | "visit"
+  | "search result"
+  | "form option"
+  | "slot"
+  | "calendar day"
+  | "pharmacy"
+  | "pharmacy service"
+  | "pharmacy day"
+  | "pharmacy time"
+  | "pharmacy visit";
+
+export type MissingPart =
+  | "visits section"
+  | "lab order tests grid"
+  | "search results"
+  | "search summary"
+  | "search form"
+  | "slots calendar"
+  | "daily slots"
+  | "monthly days"
+  | "pharmacy results list";
 
 export type ListRule =
   | { code: "LIST_ROWS_WITHOUT_CLASS" | "LIST_ACTION_UNREADABLE"; count: number; of: number }
@@ -34,6 +55,7 @@ export type ListRule =
   | { code: "LIST_HEADINGS_MISSING" | "LIST_OTHER_TABLE" | "LIST_NO_ACTION"; count: number }
   | { code: "LIST_PAGE_EMPTY"; page: number }
   | { code: "LIST_NO_HOSPITAL_MENU" }
+  | { code: "LIST_PART_MISSING"; part: MissingPart }
   | { code: "LIST_API_SHAPE"; problem: "error status" | "unknown shape" }
   | { code: "LIST_API_SHAPE"; problem: "items"; count: number; of: number };
 
@@ -55,6 +77,8 @@ function ruleText(rule: ListRule): string {
       return `page ${rule.page} had no rows`;
     case "LIST_NO_HOSPITAL_MENU":
       return "the answer to a hospital search has no hospital menu";
+    case "LIST_PART_MISSING":
+      return `the ${rule.part} was not found`;
     case "LIST_API_SHAPE":
       return rule.problem === "items"
         ? `${rule.count} of ${rule.of} items give no row`

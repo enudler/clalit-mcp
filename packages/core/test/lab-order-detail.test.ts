@@ -22,4 +22,19 @@ describe("parseLabOrderDetailHtml", () => {
     });
     expect(detail.items[1]!.testName).toContain("כימיה");
   });
+
+  const grid = (rows: string) => `<form><table id="x_gvLabOrdersItem">${rows}</table></form>`;
+  const headings = "<tr><th>MARK</th><th>MARK</th></tr>";
+
+  test.each([
+    ["a sign-in page", `<form action="InfoOtpLogin.aspx">MARK</form>`, "REAUTHENTICATION_REQUIRED"],
+    ["a fault", `<div><span>תקלה זמנית. נסה שוב מאוחר יותר</span></div>`, "PORTAL_TEMPORARY_FAULT"],
+    ["an unrelated page", "<h1>MARK</h1><table><tr><td>MARK</td></tr></table>", "LIST_PART_MISSING"],
+    ["an empty body", "", "LIST_PART_MISSING"],
+    ["a grid with headings only", grid(headings), "LIST_PART_MISSING"],
+    ["a heading row of td cells", grid("<tr><td>MARK</td><td>MARK</td></tr><tr><td>MARK</td><td>MARK</td></tr>"), "LIST_HEADINGS_MISSING"],
+  ])("%s is an error", (_, html, code) => {
+    expect(() => parseLabOrderDetailHtml(html, ref)).toThrow(expect.objectContaining({ code }));
+    expect(() => parseLabOrderDetailHtml(html, ref)).toThrow(expect.objectContaining({ message: expect.not.stringContaining("MARK") }));
+  });
 });

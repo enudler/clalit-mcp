@@ -392,7 +392,8 @@ describe("appointment searches and free slots on a failed read", () => {
     { name: "monthly slots", path: MONTHLY, read: (a) => a.slots(undefined, { kind: "family" }, "05.01.2027") },
     { name: "daily slots", path: DAILY, read: (a) => a.slots(undefined, { kind: "family" }, "22.12.2026") },
   ];
-  const others = { [SEARCH]: ok(""), [SMILE_SEARCH]: ok("") };
+  // Page 2 is read after the first answer, which is checked too.
+  const others = { [SEARCH]: ok("<h2>No results</h2>"), [SMILE_SEARCH]: ok("<h2>No results</h2>") };
 
   test.each(reads)("$name: a status other than 200 and the fault text are errors, never none", async ({ path, read }) => {
     const failing = (response: () => Response) => read(appointments({ ...others, [path]: response }));
@@ -421,6 +422,189 @@ describe("appointment searches and free slots on a failed read", () => {
     expect(await a.searchSmileClinics(undefined, { service: "Skin" })).toMatchObject({ clinics: [] });
     expect(await a.slots(undefined, { kind: "family" }, "05.01.2027")).toMatchObject({ availableDays: [], slots: [] });
     expect(await a.slots(undefined, { kind: "family" }, "22.12.2026")).toMatchObject({ slots: [] });
+  });
+});
+
+describe("a visits list that was not understood", () => {
+  const appointments = (p: ReturnType<typeof portal>) => new ClalitAppointments(p.transport, new FamilyScope(p.transport));
+  const section = (body: string) => `<div id="futureVisitsSection">${body}</div>`;
+  const good = `<li class="visit"><span class="visitDateTime">21.12.2026</span><span class="visitDateTime">17:10</span><span class="doctorName">Dr A</span></li>`;
+  const bad = `<li class="visit"><span class="visitDateTime">MARK</span><span class="doctorName">MARK</span></li>`;
+
+  test.each<[string, string, string]>([
+    ["a missing section", `<div id="otherSection"><ul>${good}</ul></div>MARK`, "LIST_PART_MISSING: the visits section was not found"],
+    ["a renamed row class", section(`<ul>${good.replace('class="visit"', 'class="MARK"')}</ul>`), "1 of 1 entries could not be read (visit)"],
+    ["a renamed date class", section(`<ul>${good.replaceAll("visitDateTime", "MARK")}</ul>`), "1 of 1 entries could not be read (visit)"],
+    ["a visit without a time", section(`<ul><li class="visit"><span class="visitDateTime">21.12.2026</span><span class="doctorName">MARK</span></li></ul>`), "1 of 1 entries could not be read (visit)"],
+    ["one good and one bad row", section(`<ul>${good}${bad}</ul>`), "1 of 2 entries could not be read (visit)"],
+    ["rows that are no list items", section(`<div class="MARK">${good.replace(/^<li class="visit">|<\/li>$/g, "")}</div>`), "1 of 1 entries could not be read (visit)"],
+  ])("%s is an error", (_, html, rule) => {
+    expect(() => parseVisits(html)).toThrow(rule);
+    expect(() => parseVisits(html)).toThrow(expect.objectContaining({ message: expect.not.stringContaining("MARK") }));
+  });
+
+  test("an empty list and the \"no visits\" row are none", () => {
+    expect(parseVisits(section("<ul></ul>"))).toEqual([]);
+    expect(parseVisits(section(`<ul><li class="visit"><span class="x">אין תורים</span></li></ul>`))).toEqual([]);
+  });
+
+  test.each([
+    ["a sign-in page", `<form action="InfoOtpLogin.aspx"></form>`, "REAUTHENTICATION_REQUIRED"],
+    ["a fault", `<div><span>תקלה זמנית. נסה שוב מאוחר יותר</span></div>`, "PORTAL_TEMPORARY_FAULT"],
+  ])("%s keeps its own code", (_, html, code) => {
+    expect(() => parseVisits(html)).toThrow(expect.objectContaining({ code }));
+  });
+
+  const unreadable = `<h2 class="greeting"><span>Parent</span></h2>${section(`<ul>${bad}</ul>`)}`;
+
+  test("nothing is booked or cancelled on a home page that was not understood", async () => {
+    const p = portal({ broken: { path: "/Zimunet/", body: unreadable } });
+    const when = { date: "21.12.2026", time: "17:10" };
+    await expect(appointments(p).book(undefined, { kind: "family" }, when, true)).rejects.toMatchObject({ code: "LIST_UNREAD_ROWS" });
+    await expect(appointments(p).cancel(undefined, when, true)).rejects.toMatchObject({ code: "LIST_UNREAD_ROWS" });
+    expect(p.requests.filter((r) => /\/(Create|Cancel)/.test(r))).toEqual([]);
+  });
+
+  test("a page that was not understood after a write leaves the outcome unknown", async () => {
+    const p = portal({ visit: true, broken: { path: "/Zimunet/", body: unreadable, afterWrite: true } });
+    await expect(appointments(p).cancel(undefined, { date: "21.12.2026", time: "17:10" }, true)).rejects.toThrow(/outcome is not known.*LIST_UNREAD_ROWS.*list_appointments/);
+  });
+});
+
+describe("searches, forms and slots that were not understood", () => {
+  const html = (body: string) => () => new Response(body, { headers: { "content-type": "text/html" } });
+  const json = (data: unknown, message?: string) => () => new Response(JSON.stringify({ errorType: 0, data, message }), { headers: { "content-type": "application/json" } });
+  const select = (options: string) => html(`<select id="SelectedSpecializationCode">${options}</select>`);
+  const form = select(`<option value="0">choose</option><option value="1" data-groups="[1]">Skin</option>`);
+  const slotsPage = (queues: string, script = "availableDays: ['21.12.2026', '22.12.2026'], ") =>
+    html(`<div id="diaryName">Family</div><div id="queues">${queues}</div><script>z.init({ ${script}visitId: '0', professionType: 'Family' })</script>`);
+  const slot = (body = `<span> 17:10</span><span class="doctorName">MARK</span><a class="createVisitButton" data-action-link="/Zimunet/AvailableVisit/Create/a">b</a>`) => `<li data-doctor-license="1">${body}</li>`;
+  const header = "<header>day 21.12.2026</header>";
+
+  function appointments(answers: Record<string, () => Response>): ClalitAppointments {
+    const p = portal();
+    const routes: Record<string, () => Response> = {
+      "/Zimunet/Diary": form,
+      "/Zimunet/SmileClinic/Index/ClalitSmile": form,
+      "/Zimunet/AvailableVisit/Family/Family": slotsPage(header),
+      "/Zimunet/Diary/SearchDiaries": json("<h2>No results</h2>"),
+      "/Zimunet/SmileClinic/SearchSmileClinicsDiaries": json("<h2>No results</h2>"),
+      ...answers,
+    };
+    const transport = {
+      request: async (input: string, init?: never) => routes[new URL(input, PORTAL_ORIGIN).pathname]?.() ?? p.transport.request(input, init),
+    } as unknown as ClalitTransport;
+    return new ClalitAppointments(transport, new FamilyScope(transport));
+  }
+  const fails = async (run: Promise<unknown>, code: string, rule: string) => {
+    const err = await run.then(() => undefined, (e: Error & { code?: string }) => e);
+    expect(err).toMatchObject({ code });
+    expect(err!.message).toContain(rule);
+    expect(err!.message).not.toContain("MARK");
+  };
+
+  const searches = [
+    { name: "doctors", path: "/Zimunet/Diary/SearchDiaries", part: "doctorName", run: (a: ClalitAppointments) => a.searchDoctors(undefined, { specialization: "Skin" }) },
+    { name: "doctors, page 2", path: "/Zimunet/Diary/Paging", part: "doctorName", run: (a: ClalitAppointments) => a.searchDoctors(undefined, { specialization: "Skin", page: 2 }) },
+    { name: "Smile clinics", path: "/Zimunet/SmileClinic/SearchSmileClinicsDiaries", part: "clinicDetails", run: (a: ClalitAppointments) => a.searchSmileClinics(undefined, { service: "Skin" }) },
+    { name: "Smile clinics, page 2", path: "/Zimunet/SmileClinic/Paging", part: "clinicDetails", run: (a: ClalitAppointments) => a.searchSmileClinics(undefined, { service: "Skin", page: 2 }) },
+  ];
+
+  test.each(searches)("$name", async ({ path, part, run }) => {
+    const search = (data: unknown) => run(appointments({ [path]: json(data) }));
+    await fails(search(null), "LIST_PART_MISSING", "search results");
+    await fails(search(`<h2>2 results</h2><ul><li class="MARK"><a class="${part}">MARK</a></li></ul>`), "LIST_UNREAD_ROWS", "search result");
+    await fails(search(`<h2>2 results</h2><ul><li class="diary"><span class="other">MARK</span></li></ul>`), "LIST_UNREAD_ROWS", "1 of 1 entries");
+    await fails(search("<p>MARK</p>"), "LIST_PART_MISSING", "search summary");
+    expect(await search("<h2>No results</h2>")).toMatchObject({ summary: "No results" });
+    expect(await run(appointments({ [path]: json(null, "nothing here") }))).toMatchObject({ summary: "nothing here" });
+  });
+
+  test.each([
+    { name: "specializations", path: "/Zimunet/Diary", run: (a: ClalitAppointments) => a.specializations() },
+    { name: "Smile services", path: "/Zimunet/SmileClinic/Index/ClalitSmile", run: (a: ClalitAppointments) => a.smileServices() },
+  ])("$name", async ({ path, run }) => {
+    const read = (page: () => Response) => run(appointments({ [path]: page }));
+    await fails(read(html("<p>MARK</p>")), "LIST_PART_MISSING", "search form");
+    await fails(read(select("")), "LIST_PART_MISSING", "search form");
+    await fails(read(select(`<option value="1"></option><option value="2">MARK</option>`)), "LIST_UNREAD_ROWS", "1 of 2 entries could not be read (form option)");
+    await fails(read(select(`<option value="1"></option>`)), "LIST_UNREAD_ROWS", "form option");
+    expect(await read(select(`<option value="0">choose</option>`))).toEqual([]);
+  });
+
+  const family = (answers: Record<string, () => Response>, date?: string) => appointments(answers).slots(undefined, { kind: "family" }, date);
+  const PAGE = "/Zimunet/AvailableVisit/Family/Family";
+  const MONTHLY = "/Zimunet/AvailableVisit/GetMonthlyAvailableVisit";
+  const DAILY = "/Zimunet/AvailableVisit/GetDailyAvailableVisit";
+
+  test.each<[string, string]>([
+    ["a renamed slot row", `${header}<ul><li class="MARK"><span class="doctorName">MARK</span></li></ul>`],
+    ["a row without a link", `${header}<ul>${slot('<span> 17:10</span><span class="doctorName">MARK</span>')}</ul>`],
+    ["no date header", `<ul>${slot()}</ul>`],
+  ])("%s, on the first page and on a day", async (_, queues) => {
+    await fails(family({ [PAGE]: slotsPage(queues) }), "LIST_UNREAD_ROWS", "1 of 1 entries could not be read (slot)");
+    await fails(family({ [DAILY]: json({ dailyAvailableVisits: queues }) }, "22.12.2026"), "LIST_UNREAD_ROWS", "slot");
+  });
+
+  test("a calendar, a day or a month that is not there", async () => {
+    await fails(family({ [PAGE]: slotsPage(header, "") }), "LIST_PART_MISSING", "slots calendar");
+    await fails(family({ [DAILY]: json({ other: "MARK" }) }, "22.12.2026"), "LIST_PART_MISSING", "daily slots");
+    await fails(family({ [MONTHLY]: json(null) }, "05.01.2027"), "LIST_PART_MISSING", "monthly days");
+    await fails(family({ [MONTHLY]: json({ other: "MARK" }) }, "05.01.2027"), "LIST_PART_MISSING", "monthly days");
+    expect(await family({ [MONTHLY]: json(null, "no days") }, "05.01.2027")).toMatchObject({ availableDays: [], slots: [], message: "no days" });
+  });
+
+  // The advertisement the portal puts between the results.
+  const banner = `<li class="diary clearfix"><a href="#">\n  <div class="bannerMushlam"></div>\n</a></li>`;
+  const doctor = (n: number) => `<li class="diary"><span class="doctorName">Dr ${n}</span></li>`;
+
+  test.each(searches)("$name: a row with no words and no result parts is left out", async ({ path, part, run }) => {
+    const search = (rows: string) => run(appointments({ [path]: json(`<h2>Results</h2><ul>${rows}</ul>`) }));
+    const smile = part === "clinicDetails";
+    const good = (n: number) => (smile ? `<li class="diary"><a class="clinicDetails">Clinic ${n}</a></li>` : doctor(n));
+    const listed = async (rows: string) => {
+      const found = (await search(rows)) as { doctors?: unknown[]; clinics?: unknown[] };
+      return found.doctors ?? found.clinics;
+    };
+    expect(await listed([good(1), good(2), good(3), banner, good(4), good(5), good(6)].join(""))).toHaveLength(6);
+    expect(await listed(banner)).toEqual([]);
+    expect(await listed(banner.replace("bannerMushlam", "other"))).toEqual([]);
+    for (const row of [
+      `<li class="diary"><a href="#"><div class="bannerMushlam">MARK</div></a></li>`,
+      `<li class="diary"><a class="diaryButton" data-action-link="/x"></a></li>`,
+      `<li class="diary"><span class="professionName"></span></li>`,
+    ]) {
+      await fails(search(good(1) + row), "LIST_UNREAD_ROWS", "1 of 2 entries");
+      await fails(search(banner + row), "LIST_UNREAD_ROWS", "1 of 1 entries");
+    }
+  });
+
+  test.each<[string, string, string]>([
+    ["another format", "'2026-12-28'", "1 of 1"],
+    ["one of two unreadable", "'21.12.2026', '28/12/2026'", "1 of 2"],
+    ["text around a date", "'MARK 21.12.2026'", "1 of 1"],
+    ["an empty entry", "''", "1 of 1"],
+    ["entries that are not text", "{ day: 'MARK' }", "1 of 1"],
+  ])("a calendar with %s is an error", async (_, days, count) => {
+    await fails(family({ [PAGE]: slotsPage(header, `availableDays: [ ${days} ], `) }), "LIST_UNREAD_ROWS", `${count} entries could not be read (calendar day)`);
+  });
+
+  test.each<[string, unknown[], string]>([
+    ["another format", ["2027-01-05"], "1 of 1"],
+    ["one of two unreadable", ["05.01.2027", "MARK"], "1 of 2"],
+    ["an entry that is not text", [5], "1 of 1"],
+  ])("a month with %s is an error", async (_, availableDays, count) => {
+    await fails(family({ [MONTHLY]: json({ availableDays }) }, "05.01.2027"), "LIST_UNREAD_ROWS", `${count} entries could not be read (calendar day)`);
+  });
+
+  test("short dates and a trailing comma are read", async () => {
+    expect(await family({ [PAGE]: slotsPage("", `availableDays: ["1.2.2027", ], `) })).toMatchObject({ availableDays: ["01.02.2027"] });
+    expect(await family({ [MONTHLY]: json({ availableDays: ["5.1.2027"] }), [DAILY]: json({ dailyAvailableVisits: "" }) }, "05.01.2027")).toMatchObject({ availableDays: ["05.01.2027"] });
+  });
+
+  test("a day with nothing and a calendar with no days are none", async () => {
+    expect(await family({ [PAGE]: slotsPage("", "availableDays: [], ") })).toMatchObject({ availableDays: [], slots: [] });
+    expect(await family({ [DAILY]: json({ dailyAvailableVisits: "" }) }, "22.12.2026")).toMatchObject({ date: "22.12.2026", slots: [] });
   });
 });
 

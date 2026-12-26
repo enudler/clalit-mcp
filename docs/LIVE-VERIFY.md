@@ -93,6 +93,42 @@ What to check:
 
 This check does not cover opening a result or the export.
 
+## Live check: pages that were not understood
+
+Run these **one at a time**, waiting for each to finish: parallel requests on one sign-in make Clalit answer "sent the request elsewhere". Stop any MCP server or `keep-alive` using the same sign-in first. Everything is read-only; only the printed lines are needed.
+
+```sh
+npm ci
+npx tsx packages/cli/src/main.ts login
+npx tsx tools/live-check.mts
+d=$(mktemp -d)
+npx tsx packages/cli/src/main.ts export --only prescriptions,lab-orders --no-documents --out "$d"
+npx tsx packages/cli/src/main.ts export --only prescriptions,lab-orders --no-documents --out "$d"
+rm -rf "$d"
+```
+
+Optionally repeat the script with `--member NAME`; do not send the name.
+
+| Good | If not |
+| --- | --- |
+| No `LIST_*` or `NO_*` code | The rule and counts name what failed |
+| `rows` matches what Clalit Online shows, and 0 only where it shows none | A page was not understood |
+| `gateway family` gives rows, or is `skipped` | The validation is too strict |
+| The second export prints the same counts as the first | The keep or replace rule is wrong |
+
+The doctor search is tried for up to 5 specializations, one after another, until one has a doctor with a next free date; a refused one prints `APPOINTMENT`, and `specializations tried` is how many were asked.
+
+Seen on the real portal: a doctor search page with a banner row between the results (an `li.diary` holding only a link around an empty block). A row with no text and no result part is left out.
+
+Assumed, not seen on the real portal (the check covers only what the account has):
+
+- a doctor or Smile clinic search with no results still has an `h2`;
+- the calendar's `availableDays`, on the slots page and in the monthly answer, holds `d.M.yyyy` text;
+- the "no visits" row has no `.clinicDetails` and no date;
+- a member with no Smile services still gets the service select;
+- a lab order always lists a test, and its grid has `th` headings;
+- MyVisit sends `Results: []`, not `null`, when there is nothing.
+
 ## Blockers to expect
 
 | Symptom | Meaning |

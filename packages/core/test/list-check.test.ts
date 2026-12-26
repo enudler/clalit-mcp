@@ -3,7 +3,7 @@ import { parseDocumentsListHtml } from "../src/documents/index.js";
 import { parseLabsListHtml } from "../src/labs/list.js";
 import { checkList, hasPageLink, listError, saysNoResults, type ListRule } from "../src/list-check.js";
 import { parsePrescriptionsListHtml } from "../src/prescriptions/list.js";
-import { parseApiJson, parseAppointmentsHtml, parseRecommendationsHtml } from "../src/records/pages.js";
+import { parseApiJson, parseRecommendationsHtml } from "../src/records/pages.js";
 import { parseRecordGridHtml, parseReferralsHtml } from "../src/records/parse.js";
 
 // Every page here is made up.
@@ -24,6 +24,8 @@ describe("checkList", () => {
     [{ code: "LIST_NO_ACTION", count: 5 }, "none of 5 data rows has a document action"],
     [{ code: "LIST_UNREAD_ROWS", count: 2, of: 5, kind: "lab row" }, "2 of 5 entries could not be read (lab row)"],
     [{ code: "LIST_NO_HOSPITAL_MENU" }, "the answer to a hospital search has no hospital menu"],
+    [{ code: "LIST_PART_MISSING", part: "visits section" }, "the visits section was not found"],
+    [{ code: "LIST_UNREAD_ROWS", count: 1, of: 2, kind: "pharmacy visit" }, "1 of 2 entries could not be read (pharmacy visit)"],
     [{ code: "LIST_API_SHAPE", problem: "items", count: 2, of: 5 }, "2 of 5 items give no row"],
   ])("$code says its rule", (rule, text) => {
     const error = listError(rule);
@@ -141,7 +143,6 @@ describe("the portal's nothing-found mark", () => {
     ["record grid", (html, onOutcome) => parseRecordGridHtml(html, "diagnoses", { onOutcome })],
     ["document list", (html, onOutcome) => parseDocumentsListHtml(html, "form17", { onOutcome })],
     ["referrals list", (html, onOutcome) => parseReferralsHtml(html, { onOutcome })],
-    ["appointments list", (html, onOutcome) => parseAppointmentsHtml(html, { onOutcome })],
     ["recommendations list", (html, onOutcome) => parseRecommendationsHtml(html, { onOutcome })],
   ];
 

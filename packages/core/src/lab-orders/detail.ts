@@ -1,5 +1,7 @@
 import * as cheerio from "cheerio";
 import { ParseError } from "../errors.js";
+import { gridHeadings, listError } from "../list-check.js";
+import { assertNotFailedPage } from "../webforms.js";
 import type { LabOrderDetail, LabOrderItem, LabOrderRef } from "./types.js";
 
 function cleanText(raw: string): string {
@@ -68,6 +70,17 @@ export function parseLabOrderDetailHtml(html: string, ref: LabOrderRef): LabOrde
         ...(testName ? { testName } : {}),
       });
     });
+  }
+
+  // No "no tests" mark is known, so an order with none was not understood.
+  if (items.length === 0) {
+    assertNotFailedPage(html);
+    throw listError({ code: "LIST_PART_MISSING", part: "lab order tests grid" });
+  }
+  // Without `th` a heading row of `td` cells would be listed as a test.
+  if (gridHeadings($, grid[0]!).length === 0) {
+    assertNotFailedPage(html);
+    throw listError({ code: "LIST_HEADINGS_MISSING", count: items.length });
   }
 
   return {
