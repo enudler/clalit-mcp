@@ -73,6 +73,9 @@ export const LABS_DATE_FORMAT_HINT = "dd.MM.yyyy";
 export const LABS_LIST_MAX_PAGES = 40;
 
 
+/** A grid whose pager is not walked (documents, record grids without one) shows at most this many rows of a search. */
+export const DOCUMENT_PAGE_ROWS = 10;
+
 /** WebForms field names for prescriptions list date/filter + pager. */
 export const PRESCRIPTIONS_LIST_FIELDS = {
   fromDate: "ctl00$ctl00$cphBody$bodyContent$dateRange$txtFromDate",

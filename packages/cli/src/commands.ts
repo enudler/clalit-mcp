@@ -78,7 +78,7 @@ export const COMMANDS: Record<string, Command> = {
     usage: "documents --source (visit_summaries|hospital_summaries|medical_approvals|form17) [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--json]",
     summary: "List PDF documents from one portal source.",
     description:
-      "Searches one documents page: visit_summaries (סיכומי ביקור רפואה יועצת), hospital_summaries (סיכומים מבתי חולים, searched per hospital), medical_approvals (אישורים רפואיים) or form17 (התחייבויות, last year only). The whole date range the portal allows is searched unless --from/--to say otherwise; a search that fills the portal's 10-row page is split until every row is found.",
+      "Searches one documents page: visit_summaries (סיכומי ביקור רפואה יועצת), hospital_summaries (סיכומים מבתי חולים, searched per hospital), medical_approvals (אישורים רפואיים) or form17 (התחייבויות, last year only). The whole date range the portal allows is searched unless --from/--to say otherwise; a search that fills the portal's 10-row page is split by date, down to one day. When a single day, or form17, fills it there may be more, and the answer says `truncated: true` with `fullPage`. A hospital that could not be read does not hide the others: `incomplete: true` and `failedHospitals` (without --json, both are said on stderr).",
     options: ["source", "from", "to", "json"],
     notes: "Rows carry an opaque ref token for `document`. Never invent action URLs.",
   },
@@ -92,7 +92,7 @@ export const COMMANDS: Record<string, Command> = {
     usage: "records --source ID [--from dd.MM.yyyy] [--to dd.MM.yyyy] [--json]",
     summary: "List one record source: diagnoses, sensitivities, medications, imaging, hospital visits and labs, referrals.",
     description:
-      "Sources: diagnoses (האבחנות שלי), sensitivities (הרגישויות שלי), appointments (תורים עתידיים, from the home page), recommendations (המלצות רפואיות, the portal's own), vaccinations (החיסונים שעשיתי) and blood_type (סוג הדם) from the endpoints the portal's React pages read, chronic_medications (תרופות קבועות), medicines_purchased (תרופות שנקנו, since 08.2008), medication_approvals (אישורי תרופות), imaging_clinics / imaging_hospitals / imaging_external (פענוחי דימות, with the report PDF), hospital_visits (ביקורים בבתי החולים של כללית), hospital_labs (בדיקות מעבדה מבתי חולים), referrals (הפניות, last year only, with the PDF). Rows are kept as the portal shows them: the grid's Hebrew headers are the keys. Pages with a date-range search are asked for their whole range unless --from/--to say otherwise; per-hospital pages are searched once per hospital; a pager is walked, and a full page without one is split by date.",
+      "Sources: diagnoses (האבחנות שלי), sensitivities (הרגישויות שלי), appointments (תורים עתידיים, from the home page), recommendations (המלצות רפואיות, the portal's own), vaccinations (החיסונים שעשיתי) and blood_type (סוג הדם) from the endpoints the portal's React pages read, chronic_medications (תרופות קבועות), medicines_purchased (תרופות שנקנו, since 08.2008), medication_approvals (אישורי תרופות), imaging_clinics / imaging_hospitals / imaging_external (פענוחי דימות, with the report PDF), hospital_visits (ביקורים בבתי החולים של כללית), hospital_labs (בדיקות מעבדה מבתי חולים), referrals (הפניות, last year only, with the PDF). Rows are kept as the portal shows them: the grid's Hebrew headers are the keys. Pages with a date-range search are asked for their whole range unless --from/--to say otherwise; per-hospital pages are searched once per hospital; a pager is walked, and a full page without one is split by date; a single day that still fills it may have more, and the answer says so (`truncated: true`, `fullPage`).",
     options: ["source", "from", "to", "json"],
     notes: "Rows with a PDF carry an opaque ref token for `record-document`. Never invent action URLs. Up to 40 pages per search; a cut answer says `truncated: true`. When a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals` (without --json, on stderr).",
   },
@@ -103,10 +103,10 @@ export const COMMANDS: Record<string, Command> = {
     options: ["ref", "out"],
   },
   "hospital-lab-result": {
-    usage: "hospital-lab-result (--link PATH | --hospital VALUE --test NUMBER) [--date dd.MM.yyyy] [--json]",
+    usage: "hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--section NAME] [--json]",
     summary: "Read one hospital lab result page (from a hospital_labs row's link).",
-    description: "Fetches HospitalsLabTestDetails.aspx with the s/d/h query a `records --source hospital_labs` row carries in `links`, and reads it with the lab-detail parser: analytes, values, units, ranges, flags. The links the list hands out expire with that render of the list, so with --hospital (the row's context.value) and --test (its מספר הבדיקה) the hospital's search is replayed, the pager walked to the row, and its fresh link followed. A bare --link is tried as is.",
-    options: ["link", "hospital", "test", "date", "json"],
+    description: "Fetches HospitalsLabTestDetails.aspx with the s/d/h query a `records --source hospital_labs` row carries in `links`, and reads it with the lab-detail parser: analytes, values, units, ranges, flags. The links the list hands out expire with that render of the list, so with --hospital (the row's context.value) and --test (its מספר הבדיקה) the hospital's search is replayed, the pager walked to the row, and its fresh link followed. With --date only that day is searched (a slightly wider range when it comes back empty). --section (the row's תחום המעבדה) narrows further; when several tests match, none is opened and they are listed. A bare --link is tried as is.",
+    options: ["link", "hospital", "test", "date", "section", "json"],
     notes: "Links only from the member's own list; nothing is invented.",
   },
   export: {

@@ -295,11 +295,12 @@ export const documentRefSchema = z.object({
 
 export async function listDocumentsTool(args: z.infer<typeof listDocumentsSchema>) {
   const client = await getClient();
-  const data = await client.listDocuments(args.source, {
-    fromDate: args.fromDate,
-    toDate: args.toDate,
-  });
+  let cut: Truncation | undefined;
+  let failed: FailedHospital[] | undefined;
+  const data = await client.listDocuments(args.source, { fromDate: args.fromDate, toDate: args.toDate, onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
   return {
+    ...truncationFields(cut),
+    ...failedHospitalFields(failed),
     data: data.map((row) => ({
       source: row.source,
       date: row.date,
@@ -378,9 +379,10 @@ export async function getRecordDocumentTool(args: z.infer<typeof recordRefSchema
 
 export const hospitalLabLinkSchema = z.object({
   link: z.string().optional().describe("One of a hospital_labs row's `links` from list_records, passed as it is. Never invent one."),
-  hospital: z.string().optional().describe("The row's context.value from list_records (the hospital option). With testNumber, the search is replayed and the row's fresh link followed — links expire with each render of the list."),
+  hospital: z.string().optional().describe("The row's context.value from list_records (the hospital option). With testNumber or date, the search is replayed and the row's fresh link followed — links expire with each render of the list."),
   testNumber: z.string().optional().describe("The row's מספר הבדיקה field from list_records."),
-  date: z.string().optional().describe("The row's date (dd.MM.yyyy), when there is no test number."),
+  date: z.string().optional().describe("The row's date (dd.MM.yyyy): when there is no test number, or to tell apart tests that share one."),
+  section: z.string().optional().describe("The row's תחום המעבדה field: tells apart tests of one date or test number. When several tests match, none is opened and the message lists them."),
 });
 
 export async function getHospitalLabResultTool(args: z.infer<typeof hospitalLabLinkSchema>) {
@@ -390,6 +392,7 @@ export async function getHospitalLabResultTool(args: z.infer<typeof hospitalLabL
     ...(args.hospital ? { context: { select: "ctl00$ctl00$cphBody$bodyContent$LabsHistory1$ddlHospitalName", value: args.hospital } } : {}),
     testNumber: args.testNumber,
     date: args.date,
+    section: args.section,
   });
   return { data, guidance: "Hospital lab result as parsed from the portal page. Preserve Hebrew names, units and ranges." };
 }

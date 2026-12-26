@@ -1,13 +1,17 @@
 /**
- * A list read stops at a page limit. When the portal still offers more pages, the reader says so here,
- * so no caller presents the rows it has as the whole history.
+ * A list read stops at a page limit, and a grid without a pager shows only one full page of a single day.
+ * When there is or may be more, the reader says so here, so no caller presents the rows it has as the whole history.
  */
-import { LABS_LIST_MAX_PAGES } from "./constants.js";
+import { DOCUMENT_PAGE_ROWS, LABS_LIST_MAX_PAGES } from "./constants.js";
 import type { FailedHospital } from "./records/types.js";
 
 export interface Truncation {
   /** dd.MM.yyyy. Omitted when no row read has a readable date. */
   oldestDateRead?: string;
+  /** A full page that could not be split, not the page limit: more rows may be hidden. */
+  fullPage?: true;
+  /** The single days (dd.MM.yyyy) that filled a page. Omitted for a list that is not searched by date. */
+  fullDays?: string[];
 }
 
 /** A date at the start of a string (`dd.MM.yyyy` or `dd/MM/yyyy`) as a sortable number and in the portal's form. */
@@ -16,7 +20,8 @@ function readDate(value: string | undefined): { order: number; text: string } | 
   return m ? { order: Number(`${m[3]}${m[2]}${m[1]}`), text: `${m[1]}.${m[2]}.${m[3]}` } : undefined;
 }
 
-function sortedDates(dates: readonly (string | undefined)[]): string[] {
+/** The readable ones of the given dates as dd.MM.yyyy, oldest first. */
+export function sortedDates(dates: readonly (string | undefined)[]): string[] {
   return dates
     .map(readDate)
     .filter((d) => d !== undefined)
@@ -55,9 +60,25 @@ export function cutNote(date: string | undefined, list?: "prescriptions"): strin
   return `${date ? `${startDateOnly(date)}; ` : ""}ask again in narrower date ranges ${OVERLAPPING_RANGES}`;
 }
 
+/** One line for a log: why the list is not, or may not be, complete. */
+export function cutSummary(cut: Truncation, list?: "prescriptions"): string {
+  if (cut.fullPage) return `may be more: a full page of ${DOCUMENT_PAGE_ROWS} rows${cut.fullDays ? ` on ${cut.fullDays.join(", ")}` : ""}`;
+  const note = cutNote(cut.oldestDateRead, list);
+  return `stopped at the page limit${note ? `, ${note}` : ""}`;
+}
+
 /** `{}` when not cut; otherwise the fields a caller adds to its answer. */
-export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; advice?: string } {
+export function truncationFields(cut: Truncation | undefined, list?: "prescriptions"): { truncated?: true; oldestDateRead?: string; fullPage?: true; fullDays?: string[]; advice?: string } {
   if (!cut) return {};
+  if (cut.fullPage) {
+    const what = cut.fullDays ? `the search for ${cut.fullDays.join(", ")}` : "this list";
+    return {
+      truncated: true,
+      fullPage: true,
+      ...(cut.fullDays ? { fullDays: cut.fullDays } : {}),
+      advice: `May be more: the portal shows at most ${DOCUMENT_PAGE_ROWS} rows per search, and ${what} filled them. Any further rows cannot be read here, and a narrower range will not help; check Clalit Online.`,
+    };
+  }
   const { oldestDateRead } = cut;
   const next =
     list === "prescriptions"

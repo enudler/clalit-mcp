@@ -161,7 +161,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_documents",
         description:
-          "List the member's PDF documents from one portal source, searching its full date range by default.",
+          "List the member's PDF documents from one portal source, searching its full date range by default. When a single day, or form17, fills the portal's 10-row page, the answer says `truncated: true` with `fullPage` (there may be more); when a hospital could not be read, it says `incomplete: true` and names it in `failedHospitals`.",
         inputSchema: {
           type: "object",
           properties: {
@@ -190,7 +190,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_records",
         description:
-          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`; when a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals`.",
+          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`, as does a single day that fills a 10-row page without a pager (`fullPage`: there may be more); when a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals`.",
         inputSchema: {
           type: "object",
           properties: {
@@ -207,14 +207,15 @@ export function createMcpServer(extra?: ExtraTools): Server {
       },
       {
         name: "get_hospital_lab_result",
-        description: "Read one hospital lab result page using a hospital_labs row's link from list_records (analytes, values, units, ranges, flags).",
+        description: "Read one hospital lab result page using a hospital_labs row's link from list_records (analytes, values, units, ranges, flags). By hospital with testNumber or date, it opens a result only when exactly one test matches; otherwise it lists them: ask again with testNumber, section or date.",
         inputSchema: {
           type: "object",
           properties: {
             link: { type: "string", description: "One of the row's `links`, passed as it is; it expires with the list's render." },
-            hospital: { type: "string", description: "The row's context.value (hospital option): with testNumber, the search is replayed and the row's fresh link followed." },
+            hospital: { type: "string", description: "The row's context.value (hospital option): with testNumber or date, the search is replayed and the row's fresh link followed." },
             testNumber: { type: "string", description: "The row's מספר הבדיקה." },
-            date: { type: "string", description: "The row's date (dd.MM.yyyy), when there is no test number." },
+            date: { type: "string", description: "The row's date (dd.MM.yyyy): when there is no test number, or to tell apart tests that share one." },
+            section: { type: "string", description: "The row's תחום המעבדה: tells apart tests of one date or test number." },
           },
         },
       },

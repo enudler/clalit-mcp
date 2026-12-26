@@ -23,7 +23,7 @@ import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
 import type { ListedLab, ListedLabOrder } from "../readers.js";
-import { cutNote, type Truncation } from "../truncation.js";
+import { cutNote, cutSummary, type Truncation } from "../truncation.js";
 import { PACKAGE_VERSION } from "../version.js";
 
 /** What the export reads: the readers' list and detail calls, nothing that writes. */
@@ -34,7 +34,7 @@ export interface ExportClient {
   listPrescriptions(options?: { includeExpired?: boolean; onTruncated?: (cut: Truncation) => void }): Promise<PrescriptionListItem[]>;
   listLabOrders(): Promise<ListedLabOrder[]>;
   getLabOrder(refOrToken: string): Promise<LabOrderDetail>;
-  listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string }): Promise<DocumentListItem[]>;
+  listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void }): Promise<DocumentListItem[]>;
   getDocument(refOrToken: string): Promise<ClalitDocument>;
   listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void }): Promise<RecordRow[]>;
   getRecordDocument(refOrToken: string): Promise<RecordDocument>;
@@ -80,7 +80,7 @@ export interface ExportProblem {
   at: string;
 }
 
-/** A list that stopped at the page limit while the portal had more: not a failure, but not the whole history. */
+/** A list that stopped at the page limit, or filled a page that cannot be split: not a failure, but maybe not the whole history. */
 export interface ExportTruncation extends Truncation {
   where: string;
 }
@@ -95,7 +95,7 @@ export interface ExportReport {
   /** Files written or kept, per top folder. */
   folders: Record<string, number>;
   problems: ExportProblem[];
-  /** Lists that are not complete: stopped at the page limit. */
+  /** Lists that are, or may be, not complete: stopped at the page limit, or a full page that cannot be split. */
   truncated: ExportTruncation[];
   /** Lists that are not complete: some hospitals could not be read. Also in `problems`. */
   incomplete: ExportIncomplete[];
@@ -152,6 +152,13 @@ function stem(...parts: (string | undefined)[]): string {
   return parts.filter(Boolean).join("_");
 }
 
+/** What a result says, without what the portal issues anew on each render (its ref, the history link's query). */
+function resultContent(detail: Partial<LabResultDetail> | undefined): string {
+  if (!detail) return "";
+  const { title, date, time, testNumber, analytes, notes } = detail;
+  return JSON.stringify([title, date, time, testNumber, analytes?.map(({ compare: _compare, ...a }) => a), notes]);
+}
+
 export async function exportAll(client: ExportClient, sink: ExportSink, options: ExportOptions = {}): Promise<ExportReport> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -186,8 +193,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const noteCut = (where: string, cut: Truncation | undefined) => {
     if (!cut) return;
     truncated.push({ where, ...cut });
-    const note = cutNote(cut.oldestDateRead, listKind(where));
-    log(`  not complete: stopped at the page limit${note ? `, ${note}` : ""}`);
+    log(`  not complete: ${cutSummary(cut, listKind(where))}`);
   };
   /** Called also when the previous list was kept: the hospitals were not read either way. */
   const noteFailed = (where: string, failed: FailedHospital[]) => {
@@ -197,19 +203,20 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     problem(where, `not complete: could not read these hospitals: ${names.join(", ")}`);
     log(`  not complete: could not read ${names.join(", ")}`);
   };
-  /** The rows plus those an earlier run read from the hospitals that failed now: a rerun must not drop them. */
-  const withEarlierRows = async (rel: string, rows: Omit<RecordRow, "refToken">[], failed: FailedHospital[]) => {
+  /**
+   * The rows plus those an earlier run read from the hospitals that failed now: a rerun must not drop them.
+   * `key` tells rows apart; `ofFailed` says whether an earlier row is one of a failed hospital's.
+   */
+  const withEarlierRows = async <T>(rel: string, rows: T[], failed: FailedHospital[], key: (row: T) => string, ofFailed: (row: T) => boolean): Promise<T[]> => {
     if (!failed.length || !sink.readJson || !(await sink.exists(rel))) return rows;
     const previous = (await sink.readJson(rel).catch(() => undefined)) as { data?: unknown } | undefined;
     if (!Array.isArray(previous?.data)) return rows;
-    const key = (row: Omit<RecordRow, "refToken">) => JSON.stringify([row.context?.value ?? "", row.cells, row.ref?.actionUrl ?? ""]);
     const read = new Set(rows.map(key));
-    const values = new Set(failed.map((h) => h.value));
-    const earlier = (previous.data as Array<Omit<RecordRow, "refToken"> | null>).filter(
-      (row): row is Omit<RecordRow, "refToken"> => !!row?.context && values.has(row.context.value) && !read.has(key(row)),
-    );
+    const earlier = (previous.data as Array<T | null>).filter((row): row is T => !!row && ofFailed(row) && !read.has(key(row)));
     return [...rows, ...earlier];
   };
+  /** What a list's `list.json` says about hospitals that could not be read. */
+  const unreadMarks = (failed: FailedHospital[]) => (failed.length ? { incomplete: true, failedHospitals: failed.map((h) => h.name) } : undefined);
   const putJson = async (rel: string, value: unknown) => {
     await sink.putJson(rel, value);
     count(rel);
@@ -358,9 +365,25 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       try {
         await sleep(pace);
         // Each source is searched over the whole range the portal allows; --from/--to filter labs only.
-        rows = await client.listDocuments(source.id);
-        await putList(`${folder}/list.json`, rows, wrap("document-list", rows.map(withoutToken), { title: source.title }));
+        let cut: Truncation | undefined;
+        let failed: FailedHospital[] = [];
+        rows = await client.listDocuments(source.id, { onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        // A document row has no `context`: its hospital is its first detail.
+        const names = new Set(failed.map((h) => h.name));
+        const listed = await withEarlierRows(
+          `${folder}/list.json`,
+          rows.map(withoutToken),
+          failed,
+          (row) => JSON.stringify([row.ref?.actionUrl ?? "", row.ref?.actionData ?? ""]),
+          (row) => names.has(row.details?.[0] ?? ""),
+        );
+        const unread = unreadMarks(failed);
+        // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
+        const written = await putList(`${folder}/list.json`, rows, wrap("document-list", listed, { title: source.title, ...marked(cut), ...unread }), unread);
+        noteFailed(`${folder}/list.json`, failed);
+        if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "document" : "documents"}`);
+        noteCut(`${folder}/list.json`, cut);
       } catch (e) {
         if (e instanceof ReauthenticationRequired) throw e;
         problem(`${folder}/list.json`, e);
@@ -401,27 +424,50 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       // Rows that link to a result page (hospital labs) are read as each page of the list is rendered:
       // the portal re-issues those links on every render, so they are good only right then.
       let detailsDone = 0;
+      // Every result name of this source so far: a name can repeat on a later page.
+      const names = new Set<string>();
       const onPage =
         source.detail === "hospital_lab"
           ? async (pageRows: RecordRow[]) => {
-              for (const row of pageRows) {
+              const linked = pageRows.flatMap((row) => {
                 const link = row.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
-                if (!link) continue;
+                if (!link) return [];
                 const testNumber = row.fields["מספר הבדיקה"] ?? "";
                 const name = stem(isoDate(row.date), shortHash(row.context?.value ?? "", row.date ?? "", testNumber, row.fields["תחום המעבדה"] ?? ""), safeTitle(Object.values(row.fields).slice(0, 3).join("-")));
-                const rel = `${folder}/details/${name}.json`;
-                if (await sink.exists(rel)) {
-                  count(rel);
+                return [{ row, link, testNumber, name }];
+              });
+              for (const { row, link, testNumber, name } of linked) {
+                const base = `${folder}/details/${name}.json`;
+                const saved = await sink.exists(base);
+                // The name may stand for another test than the one saved under it: a row without a number (on any
+                // page, in any run), a name already met on any page, or a second row of this page with its own
+                // link. Only reading it can tell.
+                const repeated = names.has(name);
+                names.add(name);
+                const shared = !testNumber || repeated || linked.some((o) => o.name === name && o.link !== link);
+                if (saved && !shared) {
+                  count(base);
                   continue;
                 }
                 try {
                   await sleep(pace);
                   const detail = await client.getHospitalLabResult({ link });
+                  let rel = base;
+                  if (saved) {
+                    // The first of a name keeps it; a different result gets its content's hash, the same on every run.
+                    const previous = (await sink.readJson?.(base).catch(() => undefined)) as { data?: LabResultDetail } | undefined;
+                    const content = resultContent(detail);
+                    if (resultContent(previous?.data) !== content) rel = `${folder}/details/${name}_${shortHash(content)}.json`;
+                    if (rel === base || (await sink.exists(rel))) {
+                      count(rel);
+                      continue;
+                    }
+                  }
                   await putJson(rel, wrap("hospital-lab-result", detail, { list: withoutToken(row) }));
                   detailsDone++;
                 } catch (e) {
                   if (e instanceof ReauthenticationRequired) throw e;
-                  problem(rel, e);
+                  problem(base, saved ? `a result with this name is saved, but another test may share it and could not be read: ${e instanceof Error ? e.message : String(e)}` : e);
                 }
               }
               if (detailsDone) log(`  ${detailsDone} results read so far`);
@@ -432,8 +478,15 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         let cut: Truncation | undefined;
         let failed: FailedHospital[] = [];
         rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
-        const listed = await withEarlierRows(`${folder}/list.json`, rows.map(withoutToken), failed);
-        const unread = failed.length ? { incomplete: true, failedHospitals: failed.map((h) => h.name) } : undefined;
+        const values = new Set(failed.map((h) => h.value));
+        const listed = await withEarlierRows(
+          `${folder}/list.json`,
+          rows.map(withoutToken),
+          failed,
+          (row) => JSON.stringify([row.context?.value ?? "", row.cells, row.ref?.actionUrl ?? ""]),
+          (row) => !!row.context && values.has(row.context.value),
+        );
+        const unread = unreadMarks(failed);
         const marks = { ...marked(cut), ...unread };
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
         const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks }), unread);
@@ -510,20 +563,28 @@ function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: s
 
 function incompleteSection(truncated: ExportTruncation[], incomplete: ExportIncomplete[], member: string | undefined): string {
   if (truncated.length === 0 && incomplete.length === 0) return "";
-  const lines = truncated.map((t) => {
+  const lines = truncated.filter((t) => !t.fullPage).map((t) => {
     const command = `\`${olderRowsCommand(t, member)}\``;
     if (listKind(t.where)) return `- \`${t.where}\`: cut; ${cutNote(t.oldestDateRead, "prescriptions")}. Add \`--from\` and \`--to\` (dd.MM.yyyy) for each range to: ${command}`;
     if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
     return `- \`${t.where}\`: ${cutNote(t.oldestDateRead)}. Older rows: ${command}`;
   });
+  const fullLines = truncated.filter((t) => t.fullPage).map((t) => `- \`${t.where}\`: ${cutSummary(t)}.`);
   const failedLines = incomplete.map(
     (i) => `- \`${i.where}\`: these hospitals could not be read in full: ${i.failedHospitals.join(", ")}. This is not "no records" there. Rows of theirs, if any, are only part or from an earlier export. Rerun the export later.`,
   );
-  const cutText = truncated.length
+  const cutText = lines.length
     ? `Reading stopped at the page limit while the portal had more pages. Do not present these lists as the whole history.
 Run the commands below in the clalit-mcp folder (the client's own, not this export).
 
 ${lines.join("\n")}
+`
+    : "";
+  const fullText = fullLines.length
+    ? `The portal shows at most 10 rows per search, and these lists filled a page that cannot be split. They may have more
+rows, which this export cannot read and a narrower range will not reach. Check Clalit Online.
+
+${fullLines.join("\n")}
 `
     : "";
   const failedText = failedLines.length
@@ -535,7 +596,7 @@ ${failedLines.join("\n")}
   return `
 ## Lists that are not complete
 
-${[cutText, failedText].filter(Boolean).join("\n")}`;
+${[cutText, fullText, failedText].filter(Boolean).join("\n")}`;
 }
 
 function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {

@@ -14,7 +14,7 @@ import {
   truncationFields,
   failedHospitalFields,
   type FailedHospital,
-  cutNote,
+  cutSummary,
   listKind,
   type Truncation,
 } from "@clalit/core";
@@ -299,9 +299,15 @@ export async function runCli(args: string[]): Promise<number> {
       const client = await requireClient();
       if (!client) return 3;
       try {
-        const data = await client.listDocuments(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to") });
-        if (has(rest, "json")) console.log(JSON.stringify({ data }, null, 2));
-        else for (const row of data) console.log(`${row.date ?? ""}\t${row.details.join("\t")}\t${row.refToken}`);
+        let cut: Truncation | undefined;
+        let failed: FailedHospital[] | undefined;
+        const data = await client.listDocuments(source, { fromDate: flag(rest, "from"), toDate: flag(rest, "to"), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        if (has(rest, "json")) console.log(JSON.stringify({ ...truncationFields(cut), ...failedHospitalFields(failed), data }, null, 2));
+        else {
+          for (const row of data) console.log(`${row.date ?? ""}\t${row.details.join("\t")}\t${row.refToken}`);
+          if (cut) console.error(truncationFields(cut).advice);
+          if (failed) console.error(failedHospitalFields(failed).failedHospitalsAdvice);
+        }
         return 0;
       } catch (err) {
         console.error(err instanceof Error ? err.message : "documents failed");
@@ -375,7 +381,7 @@ export async function runCli(args: string[]): Promise<number> {
     case "hospital-lab-result": {
       const link = flag(rest, "link");
       if (!link && !(flag(rest, "hospital") && (flag(rest, "test") || flag(rest, "date")))) {
-        console.error("Usage: clalit-mcp hospital-lab-result (--link PATH | --hospital VALUE --test NUMBER) [--date dd.MM.yyyy] [--json]   (from a `records --source hospital_labs --json` row: its links, context.value and מספר הבדיקה)");
+        console.error("Usage: clalit-mcp hospital-lab-result (--link PATH | --hospital VALUE (--test NUMBER | --date dd.MM.yyyy)) [--section NAME] [--json]   (from a `records --source hospital_labs --json` row: its links, context.value and מספר הבדיקה)");
         return 2;
       }
       const client = await requireClient();
@@ -387,6 +393,7 @@ export async function runCli(args: string[]): Promise<number> {
           ...(hospital ? { context: { select: "ctl00$ctl00$cphBody$bodyContent$LabsHistory1$ddlHospitalName", value: hospital } } : {}),
           testNumber: flag(rest, "test"),
           date: flag(rest, "date"),
+          section: flag(rest, "section"),
         });
         if (has(rest, "json")) console.log(JSON.stringify({ data }, null, 2));
         else {
@@ -421,8 +428,7 @@ export async function runCli(args: string[]): Promise<number> {
         const width = Math.max(0, ...Object.keys(report.folders).map((k) => k.length));
         for (const [folder, n] of Object.entries(report.folders).sort()) console.log(`  ${folder.padEnd(width)}  ${String(n).padStart(4)} ${n === 1 ? "file" : "files"}`);
         for (const t of report.truncated) {
-          const note = cutNote(t.oldestDateRead, listKind(t.where));
-          console.log(`  not complete: ${t.where}: stopped at the page limit${note ? `, ${note}` : ""} (see README.md)`);
+          console.log(`  not complete: ${t.where}: ${cutSummary(t, listKind(t.where))} (see README.md)`);
         }
         for (const p of report.problems) console.log(`  problem: ${p.where}: ${p.what}`);
         console.log(`${report.problems.length ? report.problems.length + " problems; " : ""}export in ${dir}`);
