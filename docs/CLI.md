@@ -33,7 +33,7 @@ When `documents` (`hospital_summaries`) or `records` searches per hospital and s
 
 Exit codes: `0` success, `1` operation failure, `2` usage, `3` login / Imperva block.
 
-`export` writes `clalit-export-<today>/` (Israel's calendar; `clalit-export-<member>-<today>/` with `--member`, and its README names the member) with `labs/`, `prescriptions/`, `lab-orders/`, `documents/<source>/` and `records/<source>/` (a `list.json` and, where the portal offers PDFs, `files/*.pdf` per source; `hospital_labs/details/` holds each draw's results; when two share a name, such as two tests without a number on one day in one section, the second file's name ends in a hash of its content, and results without a test number are read again on each run to find that out) and the
+`export` writes `clalit-export-<today>/` (Israel's calendar; `clalit-export-<member>-<today>/` with `--member`, and its README names the member) with `labs/`, `prescriptions/`, `lab-orders/`, `documents/<source>/` and `records/<source>/` (a `list.json` and, where the portal offers PDFs, `files/*.pdf` per source; `hospital_labs/details/` holds each draw's results; when two share a name, such as two tests without a number on one day in one section, the second file's name ends in a hash of its content, and results without a test number, or whose name comes up again in a run, are read again on each run to find that out) and the
 root files `README.md` (the export's data dictionary, for an assistant), `export-errors.json`, `CLAUDE.md`, `AGENTS.md`.
 Requests are paced 300 ms apart; a failed item is filed and the export continues (a result the portal has no PDF for is
 skipped, not filed: its detail says `hasDocument: false`); an ended session stops it with

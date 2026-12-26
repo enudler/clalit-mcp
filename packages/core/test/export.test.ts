@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { ReauthenticationRequired, UpstreamError } from "../src/errors.js";
+import { ParseError, ReauthenticationRequired, UpstreamError } from "../src/errors.js";
 import { exportAll, exportName, isoDate, safeTitle, shortHash, type ExportClient, type ExportSink } from "../src/export/index.js";
 import { decodeDocumentRef, encodeDocumentRef } from "../src/documents/index.js";
 import { decodeRecordRef, encodeRecordRef } from "../src/records/index.js";
@@ -138,11 +138,29 @@ describe("hospital lab results that share a file name", () => {
     ["without a number, on one page", "", 2],
     ["without a number, on two pages", "", 1],
     ["with one number, on one page", "100", 2],
+    ["with one number, on two pages", "100", 1],
   ])("both are saved %s, under names that stay over runs", async (_name, testNumber, pageSize) => {
     const sink = new MemorySink();
     const first = await run(sink, ["1", "2"], { testNumber, pageSize });
     expect(Object.values(first).sort()).toEqual(["1", "2"]);
     expect(await run(sink, ["2", "1"], { testNumber, pageSize })).toEqual(first);
+  });
+
+  test("an unrecognised result page is reported and does not stop the other rows", async () => {
+    const sink = new MemorySink();
+    const { client } = fakeClient();
+    const rows = ["1", "2"].map((test) => ({ source: "hospital_labs", date: "05.03.2020", fields: { "מספר הבדיקה": test }, cells: [test], links: [`/OnlineWeb/Services/HospitalsLabs/HospitalsLabTestDetails.aspx?s=${test}&d=d&h=1`], context: { select: "x", value: "1" } }));
+    client.listRecords = async (_id, options) => {
+      for (const row of rows) await options?.onPage?.([row]);
+      return rows;
+    };
+    client.getHospitalLabResult = async ({ link }) => {
+      if (link!.includes("s=1&")) throw new ParseError("LAB_DETAIL_SHAPE", "The lab result page was not recognised.");
+      return { ref: { s: "2", d: "d", ls: "h" }, title: "Section A", analytes: [], notes: [], hasDocument: false };
+    };
+    const report = await exportAll(client, sink, { ...clock, only: ["hospital_labs"] });
+    expect(report.problems).toEqual([expect.objectContaining({ what: "The lab result page was not recognised." })]);
+    expect([...sink.files.keys()].filter((n) => n.startsWith("records/hospital_labs/details/"))).toHaveLength(1);
   });
 
   test("the name of a single result is unchanged, and a later second one does not replace it", async () => {
@@ -266,6 +284,23 @@ describe("exportAll", () => {
     expect(report.problems[0]!.where).toMatch(/^labs\/files\/.*\.pdf$/);
     expect([...sink.files.keys()].filter((n) => n.startsWith("labs/details/"))).toHaveLength(labs.filter((l) => l.hasDetail).length);
     expect(sink.files.get("README.md")).toMatch(/## What this export failed to collect\n\nA list named here was not read.*\n\n- `labs\/files\//);
+  });
+
+  test.each([
+    ["LAB_DETAIL_SHAPE", new ParseError("LAB_DETAIL_SHAPE", "The lab result page was not recognised."), true],
+    ["a temporary fault", new UpstreamError("PORTAL_TEMPORARY_FAULT", 200), false],
+  ])("a result page that fails with %s is recorded, and the PDF is tried only when the page was unrecognised", async (_, error, pdf) => {
+    const { client, calls, labs } = fakeClient();
+    const count = labs.filter((l) => l.hasDetail).length;
+    const sink = new MemorySink();
+    const failing: ExportClient = { ...client, getLabResult: () => Promise.reject(error) };
+    const report = await exportAll(failing, sink, { ...clock, only: ["labs"] });
+    const files = [...sink.files.keys()];
+    expect(report.problems).toHaveLength(count); // every row was processed
+    expect(report.problems[0]).toMatchObject({ what: error.message });
+    expect(files.filter((n) => n.startsWith("labs/details/"))).toEqual([]);
+    expect(files.filter((n) => n.startsWith("labs/files/"))).toHaveLength(pdf ? count : 0);
+    expect(calls.filter((c) => c === "getLabDocument")).toHaveLength(pdf ? count : 0);
   });
 
   test("an ended session stops the export, keeps what was collected, and says so in the root files", async () => {

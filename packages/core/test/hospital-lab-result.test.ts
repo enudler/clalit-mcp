@@ -27,7 +27,7 @@ const row = (number: string, section = "Section A", date = "05.03.2020"): Row =>
  * A portal that searches by range, shows `size` rows per page and, like the real one, issues new result
  * links on every render: only a link of the latest render opens, an older one redirects.
  */
-function portal(rows: Row[], { size = 2, searchAnswer, emptyOneDay }: { size?: number; searchAnswer?: string; emptyOneDay?: boolean } = {}) {
+function portal(rows: Row[], { size = 2, searchAnswer, emptyOneDay, detail = DETAIL }: { size?: number; searchAnswer?: string; emptyOneDay?: boolean; detail?: string } = {}) {
   const searches: Array<{ from: string; to: string }> = [];
   const pages: number[] = [];
   const opened: string[] = [];
@@ -44,7 +44,7 @@ function portal(rows: Row[], { size = 2, searchAnswer, emptyOneDay }: { size?: n
       if (url.includes("HospitalsLabTestDetails.aspx")) {
         opened.push(url);
         const asked = new URL(url, "https://e-services.clalit.co.il").searchParams;
-        return html(Number(asked.get("d")) === render ? DETAIL : "<html>Object moved</html>");
+        return html(Number(asked.get("d")) === render ? detail : "<html>Object moved</html>");
       }
       if (init?.method !== "POST") return html(framed(""));
       if (searchAnswer) return html(searchAnswer);
@@ -199,5 +199,16 @@ describe("a hospital lab result by date", () => {
     const fault = "<html><body><p>תקלה זמנית. נסה שוב מאוחר יותר</p></body></html>";
     await expect(portal([], { searchAnswer: fault }).get({ date: "05.03.2020" })).rejects.toMatchObject({ code: "PORTAL_TEMPORARY_FAULT" });
     await expect(portal([], { searchAnswer: LOGIN }).get({ date: "05.03.2020" })).rejects.toThrow(ReauthenticationRequired);
+  });
+});
+
+describe("a result page the parser refuses", () => {
+  test.each([
+    ["not recognised", "<html><body><form></form></body></html>", "LAB_DETAIL_SHAPE"],
+    ["the portal's temporary fault", "<html><body><span>תקלה זמנית. נסה שוב מאוחר יותר</span></body></html>", "PORTAL_TEMPORARY_FAULT"],
+  ])("when it is %s, the error reaches the caller unchanged", async (_name, page, code) => {
+    const p = portal([row("100")], { detail: page });
+    await expect(p.get({ date: "05.03.2020" })).rejects.toMatchObject({ code });
+    expect(p.opened).toHaveLength(1);
   });
 });

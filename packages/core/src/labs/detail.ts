@@ -1,8 +1,18 @@
 import * as cheerio from "cheerio";
-import { ParseError } from "../errors.js";
+import { NOTHING_READ, ParseError } from "../errors.js";
+import { assertNotFailedPage } from "../webforms.js";
 import type { LabAnalyte, LabDetailRef, LabResultDetail } from "./types.js";
 
 const DOWNLOAD_HINT = /download|הורד|pdf|שמור|מסמך|Print|btnDownload|lnkDownload/i;
+/** The number a result cell starts with, separators and all. */
+const LEADING_NUMBER = /^[-+]?\d[\d.,]*/;
+/**
+ * A unit written per count or per day ("/100 WBC", "/1000", "/24h"), and no further number after it.
+ * It is one only with a space before the slash: "1/100" and "120/80" are not a value with a unit.
+ */
+const PER_COUNT_UNIT = /^\s+\/(10{2,}|24\s?(h|hr|hrs|hours?)(?![a-z]))(?!\s*[.,:'’/\-–]?\s*\d)/i;
+const NAME_HEADING = /^(שם ה?בדיקה|בדיקה|test( name)?)$/i;
+const RESULT_HEADING = /^(תוצאה|result)$/i;
 
 /**
  * Parse LabTestDetails.aspx HTML into structured analytes + document affordance.
@@ -15,7 +25,8 @@ const DOWNLOAD_HINT = /download|הורד|pdf|שמור|מסמך|Print|btnDownload
  *   (empty when the test has no reference range; otherwise a bar whose `span.LABTD_JSC_MIN_VAL_TITLE`
  *   and `span.LABTD_JSC_MAX_VAL_TITLE` hold the range and whose `span[title^="ערך:"]` holds the value —
  *   the page's own script positions the marker and shows the out-of-range warning, so the flag is
- *   computed here from value and range, as that script does), `td.LabSlaCol` (turnaround, "N ימי
+ *   computed here from value and range, as that script does; a range may have one side only, and a number
+ *   that cannot be read without guessing gets no flag), `td.LabSlaCol` (turnaround, "N ימי
  *   עבודה") and `td.LabTestMoreInfoCol` (the "הערות והסבר" toggle and a `LabTestCompare.aspx` link
  *   with opaque `labId`/`labName`). The row after each, `tr.MoreInfoTR`, holds Clalit's explanation of
  *   the test in `.LabTestCommentDiv`. A `table.LabTestNotes` after the grid carries the lab's remarks
@@ -27,6 +38,9 @@ const DOWNLOAD_HINT = /download|הורד|pdf|שמור|מסמך|Print|btnDownload
  *
  * The header (`.UserDetails`) names the member and their ID number; neither is read. Only the
  * sample's date-time is taken from it.
+ *
+ * A page with no results, organism or lab remarks throws: sign-in, the portal's temporary fault, or
+ * `LAB_DETAIL_SHAPE`.
  */
 export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDetail {
   if (!ref.s || !ref.d || !ref.ls) throw new ParseError("INVALID_REF");
@@ -65,20 +79,28 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
     const name = clean(row.find("#TestName, .LabTestNameCol").first().text());
     const shown = clean(row.find(".LabTestMeasureUnitCol").first().text());
     if (!name) return;
-    const analyte: LabAnalyte = { name, result: shown, ...splitResult(shown) };
-
     const graph = row.find(".LabTestGraphColumn").first();
-    const min = parseNumber(graph.find(".LABTD_JSC_MIN_VAL_TITLE").first().text());
-    const max = parseNumber(graph.find(".LABTD_JSC_MAX_VAL_TITLE").first().text());
-    if (min !== undefined && max !== undefined) {
-      analyte.referenceRange = `${trimNumber(min)}-${trimNumber(max)}`;
-      analyte.rangeMin = min;
-      analyte.rangeMax = max;
-      const marked = graph.find("span[title^='ערך:']").first().attr("title");
-      const value = analyte.value ?? parseNumber(marked?.replace(/^ערך:\s*/, "") ?? "");
+    const minText = clean(graph.find(".LABTD_JSC_MIN_VAL_TITLE").first().text());
+    const maxText = clean(graph.find(".LABTD_JSC_MAX_VAL_TITLE").first().text());
+    // The bar's own copy of the value counts only when the result cell is empty: a result that is there
+    // but cannot be read ("<5", "1,023") must not get a flag from elsewhere.
+    const marked = shown ? "" : clean(graph.find("span[title^='ערך:']").first().attr("title")?.replace(/^ערך:/, "") ?? "");
+    const thousands = commasAreThousands([LEADING_NUMBER.exec(shown)?.[0] ?? marked, minText, maxText]);
+    const analyte: LabAnalyte = { name, result: shown, ...splitResult(shown, thousands) };
+
+    const min = readNumber(minText, thousands);
+    const max = readNumber(maxText, thousands);
+    const unread = (minText !== "" && min === undefined) || (maxText !== "" && max === undefined);
+    if (unread || (min !== undefined && max !== undefined && min > max)) {
+      analyte.referenceRange = showRange(minText, maxText);
+    } else if (min !== undefined || max !== undefined) {
+      analyte.referenceRange = showRange(min === undefined ? "" : String(min), max === undefined ? "" : String(max));
+      if (min !== undefined) analyte.rangeMin = min;
+      if (max !== undefined) analyte.rangeMax = max;
+      const value = analyte.value ?? readNumber(marked, thousands);
       if (value !== undefined) {
-        if (value < min) analyte.flag = "L";
-        else if (value > max) analyte.flag = "H";
+        if (min !== undefined && value < min) analyte.flag = "L";
+        else if (max !== undefined && value > max) analyte.flag = "H";
       }
     }
 
@@ -130,9 +152,14 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
 
   // Layout 0: the shape the first fixture guessed (plain name | result | units | range | flag table),
   // kept so an older or simpler page still yields something.
+  // Only a table headed by a test name and a result: any other two-column table is page chrome.
   if (analytes.length === 0) {
     for (const table of $("table").toArray()) {
-      for (const tr of $(table).find("tr").toArray()) {
+      // A table's own rows and headings, not those of tables nested in it.
+      const own = (selector: string) => $(table).find(selector).toArray().filter((el) => $(el).closest("table").is(table));
+      const headings = own("th").map((th) => clean($(th).text()));
+      if (!headings.some((h) => NAME_HEADING.test(h)) || !headings.some((h) => RESULT_HEADING.test(h))) continue;
+      for (const tr of own("tr")) {
         if ($(tr).find("th").length) continue;
         const cells = $(tr).find("td").toArray().map((td) => clean($(td).text()));
         const [name, result, units, referenceRange, flag] = cells;
@@ -148,6 +175,16 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
     }
   }
 
+  // No results at all: a failed page, or one this parser does not know, is not an empty result.
+  if (analytes.length === 0) {
+    assertNotFailedPage(html);
+    const organism = clean($(".LabDetailsMicroKotOrganism").first().text());
+    const remarks = $("table.LabTestNotes").toArray().some((table) => $(table).find("tr").toArray().slice(1).some((tr) => clean($(tr).text())));
+    if (!organism && !remarks) {
+      throw new ParseError("LAB_DETAIL_SHAPE", `The lab result page was not recognised. ${NOTHING_READ}`);
+    }
+  }
+
   // The lab's own remarks on particular tests ("הערות המעבדה": test name, then lines).
   $("table.LabTestNotes").each((_, table) => {
     const rows = $(table).find("tr").toArray().map((tr) => lines($(tr))).filter(Boolean);
@@ -160,7 +197,7 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
     if (text && !notes.includes(text)) notes.push(text);
   });
 
-  const documentEventTarget = findDocumentControl($);
+  const documentEventTarget = documentControlIn($);
 
   return {
     ref,
@@ -177,33 +214,73 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
 
 /**
  * The result cell as shown, split: a leading number becomes `value` and the rest `units`
- * ("113 %", "10.6 Sec", "0 /HPF") or, when the rest is a word like Negative, a `qualifier`
- * ("0.52 Negative"). Text alone ("Negative", "FEW") stays as the result only.
+ * ("113 %", "10.6 Sec", "0 /HPF", "7 /100 WBC") or, when the rest is a word like Negative, a `qualifier`
+ * ("0.52 Negative"). Text alone ("Negative", "FEW") stays as the result only, and so does anything
+ * that is not one whole number ("0-2 /HPF", "1:160", "1 234"). `thousands` says whether an
+ * ambiguous "1,234" is known from its row to mean 1234; without it there is no value.
  */
-export function splitResult(shown: string): Pick<LabAnalyte, "value" | "units" | "qualifier"> {
-  const m = /^([-+]?\d+(?:[.,]\d+)?)\s*(.*)$/.exec(shown);
-  if (!m) return {};
-  const value = Number(m[1]!.replace(",", "."));
-  if (!Number.isFinite(value)) return {};
-  const rest = m[2]!.trim();
+export function splitResult(shown: string, thousands = false): Pick<LabAnalyte, "value" | "units" | "qualifier"> {
+  const run = LEADING_NUMBER.exec(shown)?.[0];
+  if (!run) return {};
+  const value = readNumber(run, thousands);
+  if (value === undefined) return {};
+  const after = shown.slice(run.length);
+  const rest = after.trim();
   if (!rest) return { value };
+  if (PER_COUNT_UNIT.test(after)) return { value, units: rest };
+  // The number goes on: a space-grouped thousand, a range, ratio or fraction, or an exponent.
+  if (/^\d{3}(?![\d^])/.test(rest) || /^[.,:'’/\-–]\s*\d/.test(rest) || /^[eE][-+]?\d/.test(rest)) return {};
   if (/^(negative|positive|normal|abnormal|reactive|non-?reactive|borderline|equivocal|trace|שלילי|חיובי|תקין)$/i.test(rest)) {
     return { value, qualifier: rest };
   }
   return { value, units: rest };
 }
 
-function parseNumber(text: string): number | undefined {
-  const t = text.replace(/\s+/g, "").replace(",", ".");
-  if (!/^[-+]?\d+(\.\d+)?$/.test(t)) return undefined;
-  return Number(t);
+type NumberForm = "plain" | "grouped" | "ambiguous" | "decimal-comma";
+
+/** What a whole token is, and what it reads as; an ambiguous "1,234" is given as thousands. */
+function classifyNumber(text: string): { form: NumberForm; value: number } | undefined {
+  const t = text.trim();
+  const as = (form: NumberForm, digits: string) => ({ form, value: Number(digits) });
+  if (/^[-+]?\d+(\.\d+)?$/.test(t)) return as("plain", t);
+  const ungrouped = t.replace(/,/g, "");
+  if (/^[-+]?[1-9]\d{0,2}((,\d{3})+\.\d+|(,\d{3}){2,})$/.test(t)) return as("grouped", ungrouped);
+  if (/^[-+]?[1-9]\d{0,2},\d{3}$/.test(t)) return as("ambiguous", ungrouped);
+  if (/^[-+]?\d+,\d+$/.test(t)) return as("decimal-comma", t.replace(",", "."));
+  return undefined;
 }
 
-function trimNumber(n: number): string {
-  return String(n);
+/** A whole token as a number, or nothing when it cannot be read without guessing. */
+function readNumber(text: string, thousands: boolean): number | undefined {
+  const n = classifyNumber(text);
+  if (!n || (n.form === "ambiguous" && !thousands)) return undefined;
+  return n.value;
 }
 
-function findDocumentControl($: cheerio.CheerioAPI): string | undefined {
+/**
+ * Whether a row's "1,234" means thousands: its result and limits must show numbers of 100 or more
+ * and no decimal comma. Urine specific gravity can be written "1,023", so it is never assumed.
+ */
+function commasAreThousands(row: string[]): boolean {
+  const numbers = row.map(classifyNumber).filter((n) => n !== undefined);
+  return (
+    numbers.some((n) => (n.form === "plain" || n.form === "grouped") && Math.abs(n.value) >= 100) &&
+    !numbers.some((n) => n.form === "decimal-comma")
+  );
+}
+
+/** "min-max", or "≤max" / "≥min" when the range has one side. */
+function showRange(min: string, max: string): string {
+  if (min && max) return `${min}-${max}`;
+  return max ? `≤${max}` : `≥${min}`;
+}
+
+/** The postback control that downloads the result's document, when the page offers one. */
+export function findDocumentControl(html: string): string | undefined {
+  return documentControlIn(cheerio.load(html));
+}
+
+function documentControlIn($: cheerio.CheerioAPI): string | undefined {
   let target: string | undefined;
   // The live page: a left-menu link "לשמור את התוצאות כ־PDF" that posts back (onclick Export('pdf')).
   $("a[onclick*=\"Export('pdf')\"], a[onclick*='Export(&#39;pdf&#39;)']").each((_, el) => {

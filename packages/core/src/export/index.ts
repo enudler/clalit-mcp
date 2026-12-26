@@ -281,7 +281,8 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         } catch (e) {
           if (e instanceof ReauthenticationRequired) throw e;
           problem(rel, e);
-          continue;
+          // A page that is not recognised may still offer the PDF, then the only way to read the result.
+          if (!(e instanceof ClalitError && e.code === "LAB_DETAIL_SHAPE")) continue;
         }
       }
       if (documents) {
@@ -423,6 +424,8 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
       // Rows that link to a result page (hospital labs) are read as each page of the list is rendered:
       // the portal re-issues those links on every render, so they are good only right then.
       let detailsDone = 0;
+      // Every result name of this source so far: a name can repeat on a later page.
+      const names = new Set<string>();
       const onPage =
         source.detail === "hospital_lab"
           ? async (pageRows: RecordRow[]) => {
@@ -437,8 +440,11 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
                 const base = `${folder}/details/${name}.json`;
                 const saved = await sink.exists(base);
                 // The name may stand for another test than the one saved under it: a row without a number (on any
-                // page, in any run), or a second row of this page with its own link. Only reading it can tell.
-                const shared = !testNumber || linked.some((o) => o.name === name && o.link !== link);
+                // page, in any run), a name already met on any page, or a second row of this page with its own
+                // link. Only reading it can tell.
+                const repeated = names.has(name);
+                names.add(name);
+                const shared = !testNumber || repeated || linked.some((o) => o.name === name && o.link !== link);
                 if (saved && !shared) {
                   count(base);
                   continue;
@@ -623,7 +629,9 @@ portal; the portal's own default is far shorter). \`list.json\` is ${r.truncated
 \`details/<date>_<id>_<name>.json\` is one result:
 \`data.analytes[]\` with \`name\`, \`result\` (the text as shown, unit included: \`113 %\`, \`0.52 Negative\`, \`FEW\`),
 \`value\` (its leading number), \`units\`, \`qualifier\` when present, \`referenceRange\`, \`rangeMin\`/\`rangeMax\` (numbers),
-\`flag\` (\`L\` or \`H\` only), and \`turnaround\`, \`explanation\`, \`compare\` when the page has them; \`data.date\`,
+\`flag\` (\`L\` or \`H\` only; a range can have one side, \`≤5\` or \`≥3\`, with only \`rangeMax\` or \`rangeMin\`;
+\`value\` and \`flag\` are absent when the number is ambiguous, such as \`1,023\`: read \`result\`, and do not take a missing
+flag to mean normal), and \`turnaround\`, \`explanation\`, \`compare\` when the page has them; \`data.date\`,
 \`data.time\`, \`data.testNumber\` from the header, \`data.notes[]\` the lab's remarks, \`list\` the row it came from.${r.documents ? ` \`files/<same name>.pdf\` is the portal's own PDF of the result where it offers one${r.withoutDocument ? ` (${r.withoutDocument} ${r.withoutDocument === 1 ? "result has" : "results have"} none)` : ""}; a result without one says \`hasDocument: false\` in its detail, and that is not an error.` : ""}` : ""}
 ${has("prescriptions") ? `
 **\`prescriptions/\`** · ${files(r.folders.prescriptions)} — \`list.json\`: prescriptions with their medicines
