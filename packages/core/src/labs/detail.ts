@@ -6,6 +6,11 @@ import type { LabAnalyte, LabDetailRef, LabResultDetail } from "./types.js";
 const DOWNLOAD_HINT = /download|הורד|pdf|שמור|מסמך|Print|btnDownload|lnkDownload/i;
 /** The number a result cell starts with, separators and all. */
 const LEADING_NUMBER = /^[-+]?\d[\d.,]*/;
+/**
+ * A unit written per count or per day ("/100 WBC", "/1000", "/24h"), and no further number after it.
+ * It is one only with a space before the slash: "1/100" and "120/80" are not a value with a unit.
+ */
+const PER_COUNT_UNIT = /^\s+\/(10{2,}|24\s?(h|hr|hrs|hours?)(?![a-z]))(?!\s*[.,:'’/\-–]?\s*\d)/i;
 const NAME_HEADING = /^(שם ה?בדיקה|בדיקה|test( name)?)$/i;
 const RESULT_HEADING = /^(תוצאה|result)$/i;
 
@@ -209,7 +214,7 @@ export function parseLabDetailHtml(html: string, ref: LabDetailRef): LabResultDe
 
 /**
  * The result cell as shown, split: a leading number becomes `value` and the rest `units`
- * ("113 %", "10.6 Sec", "0 /HPF") or, when the rest is a word like Negative, a `qualifier`
+ * ("113 %", "10.6 Sec", "0 /HPF", "7 /100 WBC") or, when the rest is a word like Negative, a `qualifier`
  * ("0.52 Negative"). Text alone ("Negative", "FEW") stays as the result only, and so does anything
  * that is not one whole number ("0-2 /HPF", "1:160", "1 234"). `thousands` says whether an
  * ambiguous "1,234" is known from its row to mean 1234; without it there is no value.
@@ -219,8 +224,10 @@ export function splitResult(shown: string, thousands = false): Pick<LabAnalyte, 
   if (!run) return {};
   const value = readNumber(run, thousands);
   if (value === undefined) return {};
-  const rest = shown.slice(run.length).trim();
+  const after = shown.slice(run.length);
+  const rest = after.trim();
   if (!rest) return { value };
+  if (PER_COUNT_UNIT.test(after)) return { value, units: rest };
   // The number goes on: a space-grouped thousand, a range, ratio or fraction, or an exponent.
   if (/^\d{3}(?![\d^])/.test(rest) || /^[.,:'’/\-–]\s*\d/.test(rest) || /^[eE][-+]?\d/.test(rest)) return {};
   if (/^(negative|positive|normal|abnormal|reactive|non-?reactive|borderline|equivocal|trace|שלילי|חיובי|תקין)$/i.test(rest)) {

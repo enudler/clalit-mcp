@@ -121,6 +121,30 @@ describe("numbers are read only without guessing", () => {
     expect(splitResult(shown)).toEqual({});
   });
 
+  test.each(["/100 WBC", "/100WBC", "/1000", "/24h", "/24 hours"])("a unit written per count: 7 %s", (units) => {
+    expect(splitResult(`7 ${units}`)).toEqual({ value: 7, units });
+  });
+
+  test.each(["1/160", "1/100", "7/100 WBC", "120 /80", "1 /160", "7 /24", "7 /100/2", "7 /100-200", "7 /100.5"])(
+    "a slash that may be a ratio gives no value: %j",
+    (shown) => {
+      expect(splitResult(shown)).toEqual({});
+    },
+  );
+
+  test("a result per count is still flagged", () => {
+    expect(gridRow("7 /100 WBC", "0", "2")).toEqual({
+      name: "EXAMPLE",
+      result: "7 /100 WBC",
+      value: 7,
+      units: "/100 WBC",
+      referenceRange: "0-2",
+      rangeMin: 0,
+      rangeMax: 2,
+      flag: "H",
+    });
+  });
+
   test("an exponent in the units is not part of the number", () => {
     expect(splitResult("5.2 10^3/uL")).toEqual({ value: 5.2, units: "10^3/uL" });
   });
