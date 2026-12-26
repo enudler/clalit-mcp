@@ -59,3 +59,40 @@ describe("a search per hospital", () => {
     expect(await visits([], () => framed(menu([])))).toMatchObject({ rows: [], unconfirmed: true, failed: [] });
   });
 });
+
+describe("documents without a PDF", () => {
+  const action = (id: number) => `<a data-actionurl="/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=${id}">v</a>`;
+  const row = (date: string, button = "") => `<tr class="ClalitGridRow"><td>${date}</td><td>EXAMPLE</td><td class="ClalitGridActions">${button}</td></tr>`;
+  const table = (...rows: string[]) => framed(`<table class="ClalitGridTable"><tr><th>תאריך</th><th>שם</th><th></th></tr>${rows.join("")}</table>`);
+  /** form17 is one page with no search, so the landing page is the list. */
+  const form17 = (page: string) =>
+    new ClalitReaders({ assertNotIdleExpired(): void {}, request: async () => new Response(page) } as unknown as ClalitTransport).listDocuments("form17");
+
+  test("are listed in order without a ref, equal ones both", async () => {
+    const bare = row("02.02.2026");
+    const rows = await form17(table(row("03.02.2026", action(1)), bare, bare, row("01.02.2026", action(2))));
+    expect(rows.map((r) => [r.date, Boolean(r.noDocument), Boolean(r.refToken), Boolean(r.ref)])).toEqual([
+      ["03.02.2026", false, true, true],
+      ["02.02.2026", true, false, false],
+      ["02.02.2026", true, false, false],
+      ["01.02.2026", false, true, true],
+    ]);
+  });
+
+  test("a list where no row has an action is an error", async () => {
+    await expect(form17(table(row("02.02.2026"), row("01.02.2026")))).rejects.toMatchObject({ code: "LIST_NO_ACTION" });
+  });
+});
+
+test("an empty second page of hospital lab results is an error, not the end of the list", async () => {
+  const source = recordSource("hospital_labs")!;
+  const hospital = source.search!.fanOutSelect!;
+  const grid = `<table id="x_gvTestListInDateRange"><tr><th>תאריך</th><th>מספר</th></tr><tr class="ClalitGridRow"><td>01.02.2026</td><td>111</td></tr></table><a href="javascript:__doPostBack('${source.pagerLinkPrefix}2','')">2</a>`;
+  let posts = 0;
+  const readers = new ClalitReaders({
+    assertNotIdleExpired(): void {},
+    request: async (_url: string | URL, init?: RequestInit) =>
+      new Response(init?.method !== "POST" ? framed("") : ++posts === 1 ? framed(grid) : framed("")),
+  } as unknown as ClalitTransport);
+  await expect(readers.getHospitalLabResult({ context: { select: hospital, value: "1" }, testNumber: "111" })).rejects.toMatchObject({ code: "LIST_PAGE_EMPTY" });
+});
