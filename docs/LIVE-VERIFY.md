@@ -45,7 +45,12 @@ Datacenter and cloud IPs typically cannot complete Clalit login (Imperva Error 1
 
 ## Live check: empty and unread lists
 
-Not yet run. Before merging, run the branch once against the live site: read-only, counts only.
+Run once on 26.12.2026 (read-only, counts only, `main` and the branch side by side), with the same rows everywhere, no errors, and two results:
+
+- `prescriptions --include-expired` failed with `LIST_UNREAD_ROWS: 3 of 6 entries could not be read (prescription medicine)`, where `main` reads the list. Each medicine is two sibling nodes with the same id prefix up to `rptMedicine_ctlNN`: a link (`…_ButtonView`) with the `data-*` attributes and a panel (`…_pnlMedicalDetails`) without them. They are now counted as one medicine.
+- Nine really empty lists answered `emptyUnconfirmed` (`form17`, `hospital_summaries`, `diagnoses`, `chronic_medications`, `medication_approvals`, `imaging_clinics`, `imaging_hospitals`, `imaging_external`, `hospital_visits`). The portal does say it: a visible `.NoResultsWrapper` element (in the six pages looked at) whose text starts with "לא נמצאו", on a page with no table. It now confirms an empty record or document list; for a search per hospital, only when every hospital answers and shows it.
+
+**To be repeated on the final version**, before merging.
 
 Sign in, then run from the repository root on the pull request branch (bash):
 
@@ -79,7 +84,7 @@ What to check:
 |---|---|---|
 | Errors | No line shows a `LIST_*` or `*_LIST_SHAPE` code | The code and counts name the failed rule. Do not merge; send the line back |
 | Rows | Same as `main`; documents may be higher by `noDocument` | A rule drops or adds rows |
-| `emptyUnconfirmed` | Only where Clalit Online also shows nothing | The page was not understood |
+| `emptyUnconfirmed` | Only where Clalit Online also shows nothing, without a "לא נמצאו" message (the nine lists above should now be `false` if still empty) | The page was not understood |
 | `failedHospitals`, `rules` | 0 and empty, except the hospital already known to fault (no rule) | A rule is too strict for a hospital page |
 | `morePages` | Only where the portal page visibly has more pages | The page link test is too wide |
 | `noDocument` | 0, or those entries on the portal have no PDF button | A button was not recognised |
