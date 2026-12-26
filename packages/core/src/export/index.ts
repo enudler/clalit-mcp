@@ -23,20 +23,20 @@ import type { LabDocument, LabResultDetail } from "../labs/types.js";
 import type { LabOrderDetail } from "../lab-orders/types.js";
 import type { PrescriptionListItem } from "../prescriptions/types.js";
 import type { ListedLab, ListedLabOrder } from "../readers.js";
-import { cutNote, cutSummary, type Truncation } from "../truncation.js";
+import { cutNote, cutSummary, expiredFields, unconfirmedFields, type Truncation } from "../truncation.js";
 import { PACKAGE_VERSION } from "../version.js";
 
 /** What the export reads: the readers' list and detail calls, nothing that writes. */
 export interface ExportClient {
-  listLabs(options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void }): Promise<ListedLab[]>;
+  listLabs(options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void; onUnconfirmedEmpty?: () => void }): Promise<ListedLab[]>;
   getLabResult(refOrToken: string): Promise<LabResultDetail>;
   getLabDocument(refOrToken: string): Promise<LabDocument>;
   listPrescriptions(options?: { includeExpired?: boolean; onTruncated?: (cut: Truncation) => void }): Promise<PrescriptionListItem[]>;
-  listLabOrders(): Promise<ListedLabOrder[]>;
+  listLabOrders(options?: { onTruncated?: (cut: Truncation) => void; onUnconfirmedEmpty?: () => void }): Promise<ListedLabOrder[]>;
   getLabOrder(refOrToken: string): Promise<LabOrderDetail>;
-  listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void }): Promise<DocumentListItem[]>;
+  listDocuments(sourceId: string, options?: { fromDate?: string; toDate?: string; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void; onUnconfirmedEmpty?: () => void }): Promise<DocumentListItem[]>;
   getDocument(refOrToken: string): Promise<ClalitDocument>;
-  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void }): Promise<RecordRow[]>;
+  listRecords(sourceId: string, options?: { fromDate?: string; toDate?: string; onPage?: (rows: RecordRow[]) => Promise<void>; onTruncated?: (cut: Truncation) => void; onFailedHospitals?: (failed: FailedHospital[]) => void; onUnconfirmedEmpty?: () => void }): Promise<RecordRow[]>;
   getRecordDocument(refOrToken: string): Promise<RecordDocument>;
   getHospitalLabResult(row: { link?: string; context?: { select: string; value: string }; testNumber?: string; date?: string; section?: string }): Promise<LabResultDetail>;
 }
@@ -99,6 +99,8 @@ export interface ExportReport {
   truncated: ExportTruncation[];
   /** Lists that are not complete: some hospitals could not be read. Also in `problems`. */
   incomplete: ExportIncomplete[];
+  /** Lists that came back empty with nothing to confirm it (the list's path), an earlier list kept or not. */
+  unconfirmed: string[];
   /** Lab results the portal offers no PDF for: skipped, not failures. */
   withoutDocument: number;
   /** True when the session ended before the export finished; what was collected is kept. */
@@ -169,6 +171,13 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   const problems: ExportProblem[] = [];
   const truncated: ExportTruncation[] = [];
   const incomplete: ExportIncomplete[] = [];
+  const unconfirmed: string[] = [];
+  /** What a fresh `list.json` carries when nothing confirms it is empty. */
+  const noteEmpty = (where: string, flag: boolean) => {
+    if (!flag) return;
+    unconfirmed.push(where);
+    log("  empty, but not confirmed: this does not mean there are none");
+  };
   const startedAt = new Date(now()).toISOString();
   const fromDate = options.fromDate ?? DEFAULT_FROM_DATE;
   const toDate = options.toDate ?? israelDate(now()).split("-").reverse().join(".");
@@ -251,11 +260,14 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     let archived: Omit<ListedLab, "refToken">[] = [];
     try {
       let cut: Truncation | undefined;
-      labs = await client.listLabs({ fromDate, toDate, onTruncated: (c) => { cut = c; } });
+      let empty = false;
+      labs = await client.listLabs({ fromDate, toDate, onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { empty = true; } });
       archived = labs.map(withoutToken);
-      await putJson("labs/list.json", wrap("lab-list", archived, { range: { fromDate, toDate }, ...marked(cut) }));
-      log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
-      noteCut("labs/list.json", cut);
+      noteEmpty("labs/list.json", empty);
+      if (await putList("labs/list.json", archived, wrap("lab-list", archived, { range: { fromDate, toDate }, ...marked(cut), ...unconfirmedFields(empty) }))) {
+        log(`  ${labs.length} results listed (${fromDate} – ${toDate})`);
+        noteCut("labs/list.json", cut);
+      }
     } catch (e) {
       if (e instanceof ReauthenticationRequired) throw e;
       problem("labs/list.json", e);
@@ -317,8 +329,9 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     try {
       await sleep(pace);
       let cut: Truncation | undefined;
-      const rx = await client.listPrescriptions({ includeExpired: options.includeExpired ?? true, onTruncated: (c) => { cut = c; } });
-      await putJson("prescriptions/list.json", wrap("prescription-list", rx, marked(cut)));
+      const includeExpired = options.includeExpired ?? true;
+      const rx = await client.listPrescriptions({ includeExpired, onTruncated: (c) => { cut = c; } });
+      await putJson("prescriptions/list.json", wrap("prescription-list", rx, { ...marked(cut), ...expiredFields(includeExpired) }));
       log(`  ${rx.length} prescriptions`);
       noteCut("prescriptions/list.json", cut);
     } catch (e) {
@@ -332,9 +345,15 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
     log("lab-orders");
     try {
       await sleep(pace);
-      const orders = await client.listLabOrders();
-      await putJson("lab-orders/list.json", wrap("lab-order-list", orders.map(withoutToken)));
-      log(`  ${orders.length} lab orders`);
+      let cut: Truncation | undefined;
+      let empty = false;
+      const orders = await client.listLabOrders({ onTruncated: (c) => { cut = c; }, onUnconfirmedEmpty: () => { empty = true; } });
+      const listed = orders.map(withoutToken);
+      noteEmpty("lab-orders/list.json", empty);
+      if (await putList("lab-orders/list.json", listed, wrap("lab-order-list", listed, { ...marked(cut), ...unconfirmedFields(empty) }))) {
+        log(`  ${orders.length} lab orders`);
+        noteCut("lab-orders/list.json", cut);
+      }
       for (const order of orders) {
         if (!order.hasDetail || !order.refToken) continue;
         const rel = `lab-orders/details/${stem(isoDate(order.issuanceDate), safeTitle(order.ref.ord, 40) || shortHash(order.ref.ord))}.json`;
@@ -367,19 +386,21 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         // Each source is searched over the whole range the portal allows; --from/--to filter labs only.
         let cut: Truncation | undefined;
         let failed: FailedHospital[] = [];
-        rows = await client.listDocuments(source.id, { onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        let empty = false;
+        rows = await client.listDocuments(source.id, { onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; }, onUnconfirmedEmpty: () => { empty = true; } });
+        noteEmpty(`${folder}/list.json`, empty);
         // A document row has no `context`: its hospital is its first detail.
         const names = new Set(failed.map((h) => h.name));
         const listed = await withEarlierRows(
           `${folder}/list.json`,
           rows.map(withoutToken),
           failed,
-          (row) => JSON.stringify([row.ref?.actionUrl ?? "", row.ref?.actionData ?? ""]),
+          (row) => JSON.stringify(row.ref ? [row.ref.actionUrl, row.ref.actionData ?? ""] : [row.date ?? "", row.details]),
           (row) => names.has(row.details?.[0] ?? ""),
         );
         const unread = unreadMarks(failed);
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
-        const written = await putList(`${folder}/list.json`, rows, wrap("document-list", listed, { title: source.title, ...marked(cut), ...unread }), unread);
+        const written = await putList(`${folder}/list.json`, rows, wrap("document-list", listed, { title: source.title, ...marked(cut), ...unread, ...unconfirmedFields(empty) }), unread);
         noteFailed(`${folder}/list.json`, failed);
         if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "document" : "documents"}`);
@@ -390,9 +411,12 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         continue;
       }
       if (!documents) continue;
+      const noPdf = rows.filter((r) => r.noDocument).length;
+      if (noPdf) log(`  ${noPdf} documents have no PDF`);
       const seenDocs = new Set<string>();
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i]!;
+        if (!row.ref || !row.refToken) continue;
         let name = stem(isoDate(row.date), shortHash(row.ref.actionUrl, row.ref.actionData ?? ""), safeTitle(row.details.join("-")));
         if (seenDocs.has(name)) name += "-" + i;
         seenDocs.add(name);
@@ -477,7 +501,9 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         await sleep(pace);
         let cut: Truncation | undefined;
         let failed: FailedHospital[] = [];
-        rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; } });
+        let empty = false;
+        rows = await client.listRecords(source.id, { ...(onPage ? { onPage } : {}), onTruncated: (c) => { cut = c; }, onFailedHospitals: (f) => { failed = f; }, onUnconfirmedEmpty: () => { empty = true; } });
+        noteEmpty(`${folder}/list.json`, empty);
         const values = new Set(failed.map((h) => h.value));
         const listed = await withEarlierRows(
           `${folder}/list.json`,
@@ -489,7 +515,7 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
         const unread = unreadMarks(failed);
         const marks = { ...marked(cut), ...unread };
         // Emptiness is judged on this run's rows: earlier rows of one hospital must not replace the others'.
-        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks }), unread);
+        const written = await putList(`${folder}/list.json`, rows, wrap("record-list", listed, { title: source.title, ...(source.notes ? { notes: source.notes } : {}), ...marks, ...unconfirmedFields(empty) }), unread);
         noteFailed(`${folder}/list.json`, failed);
         if (!written) continue;
         log(`  ${rows.length} ${rows.length === 1 ? "row" : "rows"}`);
@@ -532,10 +558,10 @@ export async function exportAll(client: ExportClient, sink: ExportSink, options:
   }
 
   await sink.putJson("export-errors.json", problems);
-  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, incomplete, stopped, fromDate, toDate, documents, withoutDocument }));
+  await sink.putText("README.md", readme({ member: options.member, startedAt, folders, problems, truncated, incomplete, unconfirmed, includeExpired: options.includeExpired ?? true, stopped, fromDate, toDate, documents, withoutDocument }));
   await sink.putText("CLAUDE.md", "This folder's instructions are in README.md, beside this file:\n\n@README.md\n");
   await sink.putText("AGENTS.md", "Read README.md, beside this file, before anything else, and follow it: it is this folder's\ninstructions — what the export holds, what it lacks and how its records are shaped.\n");
-  return { folders, problems, truncated, incomplete, stopped, withoutDocument };
+  return { folders, problems, truncated, incomplete, unconfirmed, stopped, withoutDocument };
 }
 
 /** The kind of a cut list, for the wording: a prescription list's date is not how far back it was read. */
@@ -563,13 +589,14 @@ function olderRowsCommand({ where, oldestDateRead }: ExportTruncation, member: s
 
 function incompleteSection(truncated: ExportTruncation[], incomplete: ExportIncomplete[], member: string | undefined): string {
   if (truncated.length === 0 && incomplete.length === 0) return "";
-  const lines = truncated.filter((t) => !t.fullPage).map((t) => {
+  const lines = truncated.filter((t) => !t.fullPage && !t.morePages).map((t) => {
     const command = `\`${olderRowsCommand(t, member)}\``;
     if (listKind(t.where)) return `- \`${t.where}\`: cut; ${cutNote(t.oldestDateRead, "prescriptions")}. Add \`--from\` and \`--to\` (dd.MM.yyyy) for each range to: ${command}`;
     if (!t.oldestDateRead) return `- \`${t.where}\`: no date could be read. Add \`--from\` and \`--to\` (dd.MM.yyyy) with a narrower range to: ${command}`;
     return `- \`${t.where}\`: ${cutNote(t.oldestDateRead)}. Older rows: ${command}`;
   });
-  const fullLines = truncated.filter((t) => t.fullPage).map((t) => `- \`${t.where}\`: ${cutSummary(t)}.`);
+  const fullLines = truncated.filter((t) => t.fullPage && !t.morePages).map((t) => `- \`${t.where}\`: ${cutSummary(t)}.`);
+  const linkLines = truncated.filter((t) => t.morePages).map((t) => `- \`${t.where}\`: ${cutSummary(t)}. Check Clalit Online.`);
   const failedLines = incomplete.map(
     (i) => `- \`${i.where}\`: these hospitals could not be read in full: ${i.failedHospitals.join(", ")}. This is not "no records" there. Rows of theirs, if any, are only part or from an earlier export. Rerun the export later.`,
   );
@@ -588,7 +615,7 @@ ${fullLines.join("\n")}
 `
     : "";
   const failedText = failedLines.length
-    ? `Clalit answered with a temporary fault for some hospitals. Do not present these lists as complete.
+    ? `Some hospitals could not be read: a temporary fault or a page that was not understood. Do not present these lists as complete.
 
 ${failedLines.join("\n")}
 `
@@ -596,15 +623,15 @@ ${failedLines.join("\n")}
   return `
 ## Lists that are not complete
 
-${[cutText, fullText, failedText].filter(Boolean).join("\n")}`;
+${[cutText, fullText, linkLines.length ? `These pages link to further pages that were not read.\n\n${linkLines.join("\n")}\n` : "", failedText].filter(Boolean).join("\n")}`;
 }
 
-function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
+function readme(r: { member: string | undefined; startedAt: string; folders: Record<string, number>; problems: ExportProblem[]; truncated: ExportTruncation[]; incomplete: ExportIncomplete[]; unconfirmed: string[]; includeExpired: boolean; stopped: boolean; fromDate: string; toDate: string; documents: boolean; withoutDocument: number }): string {
   const has = (f: string) => (r.folders[f] ?? 0) > 0;
   const failedIn = new Set(r.problems.map((p) => p.where.split("/")[0]));
   const missing = ["labs", "prescriptions", "lab-orders", "documents", "records"].filter((f) => !has(f));
   const files = (n: number | undefined) => `${n ?? 0} ${n === 1 ? "file" : "files"}`;
-  const absent = missing.map((f) => `\`${f}/\`` + (failedIn.has(f) ? " (collecting it failed — see export-errors.json)" : " (nothing on record, or not reached)")).join(", ");
+  const absent = missing.map((f) => `\`${f}/\`` + (failedIn.has(f) ? " (collecting it failed — see export-errors.json)" : " (nothing was listed, or not reached)")).join(", ");
   return `# Clalit health records export
 
 > **Member:** this folder is a copy of ${r.member ? `${r.member}'s records` : "your own records"} from Clalit Online (e-services.clalit.co.il), made by
@@ -612,7 +639,14 @@ function readme(r: { member: string | undefined; startedAt: string; folders: Rec
 > Anything you open in an AI assistant is sent to its provider and handled under that provider's privacy terms.
 
 Exported ${israelDate(Date.parse(r.startedAt))} by clalit-mcp ${PACKAGE_VERSION}, export layout ${EXPORT_LAYOUT}; everything here is the record of ${r.member ? `the family member ${r.member}` : "the person who signed in"}.
-${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}${incompleteSection(r.truncated, r.incomplete, r.member)}
+${r.stopped ? "\n**This export was cut short**: the session ended before it finished. What is here is complete for the files it holds; the rest was not collected.\n" : ""}${incompleteSection(r.truncated, r.incomplete, r.member)}${r.unconfirmed.length ? `
+## Lists that came back empty without confirmation
+
+No rows were found, and no "no results" mark that is known. This does not mean there are none; check Clalit Online. A
+\`list.json\` with rows under one of these names is from an earlier export.
+
+${r.unconfirmed.map((w) => `- \`${w}\``).join("\n")}
+` : ""}
 ## How to read this export
 
 - Every JSON file is a record as this client parsed it from the portal's page, wrapped with \`source\`, \`kind\`,
@@ -636,13 +670,13 @@ flag to mean normal), and \`turnaround\`, \`explanation\`, \`compare\` when the 
 ${has("prescriptions") ? `
 **\`prescriptions/\`** · ${files(r.folders.prescriptions)} — \`list.json\`: prescriptions with their medicines
 (\`prescriptionNo\`, \`prescriberName\` when shown, \`medicines[]\` with \`medicineId\`, \`medicineName\`, \`medicineFormName\`,
-\`medicineStartDate\`), expired ones included. A prescription says what was prescribed, not what is taken.` : ""}
+\`medicineStartDate\`), ${r.includeExpired ? "expired ones included" : "expired ones left out (not asked for; export again without --current-only)"}. A prescription says what was prescribed, not what is taken.` : ""}
 ${has("lab-orders") ? `
 **\`lab-orders/\`** · ${files(r.folders["lab-orders"])} — \`list.json\`: referrals for laboratory tests (\`issuanceDate\`,
 \`referer\`, \`validTo\`); \`details/\`: the tests each order lists (\`data.items[]\`).` : ""}
 ${has("documents") ? `
 **\`documents/\`** · ${files(r.folders.documents)} — one folder per portal source, each with \`list.json\` (\`data[]\`: \`date\`,
-\`details[]\` — the row's cells as shown: doctor, specialty, hospital, type…) and${r.documents ? " \`files/<date>_<id>_<details>.pdf\`, the portal's own PDF of each" : " no PDFs (--no-documents)"}:
+\`details[]\` — the row's cells as shown: doctor, specialty, hospital, type…) and${r.documents ? " \`files/<date>_<id>_<details>.pdf\`, the portal's own PDF of each (a row with \`noDocument: true\` exists, but the page offers no PDF for it)" : " no PDFs (--no-documents)"}:
 \`visit_summaries/\` סיכומי ביקור רפואה יועצת (specialist visit summaries), \`hospital_summaries/\` סיכומים מבתי חולים
 (hospital discharge and summary letters; the first detail is the hospital), \`medical_approvals/\` אישורים רפואיים
 (medical certificates and approvals), \`form17/\` התחייבויות — Form 17 commitments, which the portal keeps for one year only.

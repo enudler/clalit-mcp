@@ -84,4 +84,6 @@ export interface ListLabsOptions {
   toDate?: string;
   /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
   onTruncated?: (cut: Truncation) => void;
+  /** Called once, after reading, when there are no rows and nothing known says there are none. */
+  onUnconfirmedEmpty?: () => void;
 }

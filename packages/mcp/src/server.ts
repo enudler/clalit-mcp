@@ -39,6 +39,7 @@ const instructions = (): string => [
   `Unofficial Clalit client: reads records${writesAllowed() ? ", and books or cancels appointments," : " and finds appointment slots"} for the signed-in person and their linked family members.`,
   "Unaffiliated with Clalit Health Services.",
   "Tools: list_labs → get_lab_result / get_lab_document; list_prescriptions → get_prescription_issue_status; list_lab_orders → get_lab_order; list_documents → get_document (visit summaries, hospital summaries, …); list_records → get_record_document / get_hospital_lab_result (diagnoses, sensitivities, medications, imaging, hospital visits and labs, referrals, appointments, recommendations, vaccinations, blood type).",
+  "When a list says `emptyUnconfirmed`, or ends in an error, never say there are none.",
   "Never invent portal query params. To act for a family member (a child), pass `member` with a first name from list_family_members; omit it for the signed-in person.",
   writesAllowed()
     ? "Appointments: list_appointments; list_specializations → search_doctors → find_appointment_slots → book_appointment; cancel_appointment. Booking and cancelling change a real appointment: preview first, show the user who/doctor/date/time/clinic, and send the confirmation code only after the user agrees in the chat."
@@ -76,7 +77,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_labs",
         description:
-          "List the member's Clalit laboratory history (LabsTestList.aspx), walking the pager. Up to 40 pages per search; a cut answer says `truncated: true`.",
+          "List the member's Clalit laboratory history (LabsTestList.aspx), walking the pager. Up to 40 pages per search; a cut answer says `truncated: true`. When `emptyUnconfirmed` is set, never say there are none.",
         inputSchema: {
           type: "object",
           properties: {
@@ -112,7 +113,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_prescriptions",
         description:
-          "List the member's prescriptions / מרשמים (PatientPrescriptionsex.aspx). Up to 40 pages per search; a cut answer says `truncated: true`.",
+          "List the member's prescriptions / מרשמים (PatientPrescriptionsex.aspx). Up to 40 pages per search; a cut answer says `truncated: true`. Never say there are none after an error. `expiredLeftOut: true` means expired prescriptions were not listed: ask with includeExpired before saying a medicine was never prescribed.",
         inputSchema: {
           type: "object",
           properties: {
@@ -140,7 +141,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_lab_orders",
         description:
-          "List the member's lab orders / הפניות לבדיקות מעבדה (LabOrderList.aspx). General referrals are list_records with source referrals.",
+          "List the member's lab orders / הפניות לבדיקות מעבדה (LabOrderList.aspx). General referrals are list_records with source referrals. When `emptyUnconfirmed` is set, never say there are none.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -161,7 +162,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_documents",
         description:
-          "List the member's PDF documents from one portal source, searching its full date range by default. When a single day, or form17, fills the portal's 10-row page, the answer says `truncated: true` with `fullPage` (there may be more); when a hospital could not be read, it says `incomplete: true` and names it in `failedHospitals`.",
+          "List the member's PDF documents from one portal source, searching its full date range by default. When a single day, or form17, fills the portal's 10-row page, the answer says `truncated: true` with `fullPage` (there may be more); when a hospital could not be read, it says `incomplete: true` and names it in `failedHospitals`. When `emptyUnconfirmed` is set, never say there are none. A row with `noDocument: true` exists but has no PDF here: it has no ref; check Clalit Online for the file.",
         inputSchema: {
           type: "object",
           properties: {
@@ -190,7 +191,7 @@ export function createMcpServer(extra?: ExtraTools): Server {
       {
         name: "list_records",
         description:
-          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`, as does a single day that fills a 10-row page without a pager (`fullPage`: there may be more); when a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals`.",
+          "List one record source for the member: diagnoses, sensitivities, chronic medications, purchased medicines, medication approvals, imaging reports (clinics, hospitals, external institutes), hospital visits, hospital labs, referrals. Rows keep the portal's Hebrew column headers as keys. Up to 40 pages per search; a cut answer says `truncated: true`, as does a single day that fills a 10-row page without a pager (`fullPage`: there may be more); when a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals`. When `emptyUnconfirmed` is set, never say there are none.",
         inputSchema: {
           type: "object",
           properties: {

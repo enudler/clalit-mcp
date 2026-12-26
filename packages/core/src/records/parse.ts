@@ -2,6 +2,21 @@ import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
 import { PORTAL_ORIGIN } from "../constants.js";
 import { NOTHING_READ, ParseError } from "../errors.js";
+import {
+  checkList,
+  clalitGrids,
+  gridById,
+  gridHeadings,
+  hasRowClass,
+  isActionsCell,
+  isClalitGrid,
+  isDataRow,
+  otherGridDataRows,
+  saysNoResults,
+  tableRows,
+  type ListParseOptions,
+  type ListRule,
+} from "../list-check.js";
 import { openRef, signRef } from "../ref-signing.js";
 import { assertNotFailedPage, visiblePage } from "../webforms.js";
 export { selectOptions } from "../documents/list.js";
@@ -92,64 +107,75 @@ function rowLinks($: cheerio.CheerioAPI, tr: AnyNode, pagePath: string): string[
   return [...links];
 }
 
-/** The page's record grid: by id part when the source names one, else the first Clalit grid with headers. */
-function findGrid($: cheerio.CheerioAPI, source: RecordSource): cheerio.Cheerio<AnyNode> {
-  if (source.gridId) {
-    const byId = $(`table[id*="${source.gridId}"]`).first();
-    if (byId.length > 0) return byId;
-  }
-  return $("table")
-    .filter((_, t) => $(t).find("th").length > 0 && $(t).find("tr.ClalitGridRow, tr.ClalitGridAltRow").length > 0)
-    .first();
+/**
+ * The page's record grid: by id part when the source names one (never another table in its place), else the
+ * first Clalit grid, preferring one with headings and rows.
+ */
+function findGrid($: cheerio.CheerioAPI, source: RecordSource): AnyNode | undefined {
+  if (source.gridId) return gridById($, source.gridId)[0];
+  const grids = clalitGrids($);
+  const withRows = grids.filter((t) => tableRows($, t).some((tr) => hasRowClass($, tr)));
+  return withRows.find((t) => $(t).find("th").length > 0) ?? withRows[0] ?? grids[0];
 }
 
 /**
  * Parse one record grid into rows: headers from `th`, one row per
  * `ClalitGridRow` / `ClalitGridAltRow` (the hidden description rows the grid
  * expands on click are skipped), cells as shown, plus any PDF action and page
- * links the row carries.
+ * links the row carries. A data row without the known class is an error.
  */
-export function parseRecordGridHtml(html: string, sourceId: string): RecordRow[] {
+export function parseRecordGridHtml(html: string, sourceId: string, options: ListParseOptions = {}): RecordRow[] {
   const source = recordSource(sourceId);
   if (!source) throw new ParseError("UNKNOWN_SOURCE", "Unknown record source.");
   const $ = cheerio.load(html);
+  const done = (rows: RecordRow[], check: Omit<Parameters<typeof checkList>[0], "rows" | "page">) => {
+    if (rows.length === 0) assertNotFailedPage(html);
+    const confirmed = rows.length === 0 && saysNoResults(html);
+    const outcome = checkList({ ...check, confirmed, rows: rows.length, ...(options.page ? { page: options.page } : {}) });
+    options.onOutcome?.(outcome);
+    return rows;
+  };
   const grid = findGrid($, source);
-  if (grid.length === 0) {
-    assertNotFailedPage(html);
-    // A page without the grid shows "no results" chrome instead; an empty list is the right reading.
-    return [];
+  if (!grid) {
+    return done([], { unread: source.gridId ? [{ code: "LIST_OTHER_TABLE", count: otherGridDataRows($) }] : [] });
   }
-  const headers = grid
-    .find("th")
-    .map((_, th) => cleanText($(th).text()))
-    .get();
+  const headers = gridHeadings($, grid);
   const rows: RecordRow[] = [];
-  grid.find("tr").each((_, tr) => {
-    const cls = $(tr).attr("class") ?? "";
-    if (!/ClalitGrid(Alt)?Row/.test(cls) || /DescBlockRow/.test(cls)) return;
-    const cells = $(tr)
-      .children("td")
-      .map((_, td) => cleanText($(td).text()))
-      .get();
-    if (cells.length === 0) return;
-    const fields: Record<string, string> = {};
-    headers.forEach((h, i) => {
-      if (h && cells[i] !== undefined && !/^פעולות$/.test(h)) fields[h] = cells[i]!;
+  $(grid)
+    .find("tr")
+    .each((_, tr) => {
+      if (!hasRowClass($, tr)) return;
+      const tds = $(tr).children("td").toArray();
+      const cells = tds.map((td) => cleanText($(td).text()));
+      if (cells.length === 0) return;
+      const fields: Record<string, string> = {};
+      cells.forEach((cell, i) => {
+        const h = headers[i];
+        if (h) {
+          if (!/^פעולות$/.test(h)) fields[h] = cell;
+        } else if (cell && !isActionsCell($, tds[i]!, h)) {
+          fields[`עמודה ${i + 1}`] = cell;
+        }
+      });
+      const dateCell = cells.find((c) => DATE_RE.test(c));
+      const ref = rowRef($, tr, source);
+      const links = rowLinks($, tr, source.path);
+      rows.push({
+        source: source.id,
+        ...(dateCell ? { date: portalDate(dateCell) } : {}),
+        fields,
+        cells,
+        ...(links.length ? { links } : {}),
+        ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
+      });
     });
-    const dateCell = cells.find((c) => DATE_RE.test(c));
-    const ref = rowRef($, tr, source);
-    const links = rowLinks($, tr, source.path);
-    rows.push({
-      source: source.id,
-      ...(dateCell ? { date: portalDate(dateCell) } : {}),
-      fields,
-      cells,
-      ...(links.length ? { links } : {}),
-      ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
-    });
+  const data = tableRows($, grid).filter((tr) => isDataRow($, tr, headers));
+  const unread = data.filter((tr) => !hasRowClass($, tr)).length;
+  return done(rows, {
+    unread: [{ code: "LIST_ROWS_WITHOUT_CLASS", count: unread, of: data.length }],
+    dataRows: data.length,
+    headingsMissing: headers.length === 0,
   });
-  if (rows.length === 0) assertNotFailedPage(html);
-  return rows;
 }
 
 /** The pager's link for page `current + 1`, when the page shows one. */
@@ -172,9 +198,11 @@ export const REFERRALS_NEXT_TARGET = "ctl00$ctl00$cphBody$bodyContent$MedicalRef
  * "show" action carries the PDF's action URL. A page without referrals is an
  * empty list only when it visibly says so.
  */
-export function parseReferralsHtml(html: string): RecordRow[] {
+export function parseReferralsHtml(html: string, options: ListParseOptions = {}): RecordRow[] {
   const $ = cheerio.load(html);
   const rows: RecordRow[] = [];
+  const claimed = new Set<AnyNode>();
+  let headingless = 0;
   $(".dataHead").each((_, head) => {
     const block = $(head);
     const title = cleanText(block.find(".info.title .medicalReferralheaderData").first().text());
@@ -194,22 +222,25 @@ export function parseReferralsHtml(html: string): RecordRow[] {
     };
     // The services table is the next grid after this header.
     const table = block.nextAll("table").first().length ? block.nextAll("table").first() : block.parent().find("table").first();
-    const headers = table
-      .find("th")
-      .map((_, th) => cleanText($(th).text()))
-      .get();
     const items: Record<string, string>[] = [];
-    table.find("tr.ClalitGridRow, tr.ClalitGridAltRow").each((_, tr) => {
-      const cells = $(tr)
-        .children("td")
-        .map((_, td) => cleanText($(td).text()))
-        .get();
-      const item: Record<string, string> = {};
-      headers.forEach((h, i) => {
-        if (h && !/^(פעולות|טופס 17)$/.test(h) && cells[i]) item[h] = cells[i]!;
-      });
-      if (Object.keys(item).length) items.push(item);
-    });
+    const grid = table[0];
+    if (grid) {
+      claimed.add(grid);
+      const headers = gridHeadings($, grid);
+      const serviceRows = tableRows($, grid).filter((tr) => hasRowClass($, tr) || isDataRow($, tr, headers));
+      if (headers.length === 0) headingless += serviceRows.length;
+      for (const tr of serviceRows) {
+        const cells = $(tr)
+          .children("td")
+          .map((_, td) => cleanText($(td).text()))
+          .get();
+        const item: Record<string, string> = {};
+        headers.forEach((h, i) => {
+          if (h && !/^(פעולות|טופס 17)$/.test(h) && cells[i]) item[h] = cells[i]!;
+        });
+        if (Object.keys(item).length) items.push(item);
+      }
+    }
     const a = block.find("a[data-actionurl]").first();
     const actionUrl = a.length ? portalPath(a.attr("data-actionurl")?.trim() ?? "") : "";
     const ref: RecordRef | undefined = ACTION_URL_RE.test(actionUrl) ? { source: REFERRALS_SOURCE_ID, actionUrl } : undefined;
@@ -222,12 +253,33 @@ export function parseReferralsHtml(html: string): RecordRow[] {
       ...(ref ? { ref, refToken: encodeRecordRef(ref) } : {}),
     });
   });
-  if (rows.length === 0) {
-    assertNotFailedPage(html);
-    if (visiblePage(html)("[id$='MedicalReferralsList_lblNoResultsMessage']").length === 0) {
-      throw new ParseError("REFERRALS_LIST_SHAPE", `Referrals list not found. ${NOTHING_READ}`);
-    }
-  }
+  if (rows.length === 0) assertNotFailedPage(html);
+  const outside = $("a[data-actionurl]")
+    .toArray()
+    // A button inside a referral's own services table belongs to that referral.
+    .filter((a) => $(a).closest(".dataHead").length === 0 && !$(a).parents("table").toArray().some((t) => claimed.has(t))).length;
+  const unclaimed = $("table")
+    .toArray()
+    .filter((t) => !claimed.has(t) && isClalitGrid($, t))
+    .filter((t) => tableRows($, t).some((tr) => isDataRow($, tr, gridHeadings($, t)))).length;
+  const unread: ListRule[] = [
+    { code: "LIST_UNREAD_ROWS", count: outside, of: outside + rows.length, kind: "referral link outside a referral" },
+    { code: "LIST_UNREAD_ROWS", count: unclaimed, of: unclaimed + claimed.size, kind: "referral service table" },
+  ];
+  const confirmed =
+    rows.length === 0 &&
+    (visiblePage(html)("[id$='MedicalReferralsList_lblNoResultsMessage']").length > 0 || saysNoResults(html));
+  const understood = rows.length > 0 || confirmed || unread.some((u) => "count" in u && u.count > 0) || (options.page ?? 1) > 1;
+  if (!understood) throw new ParseError("REFERRALS_LIST_SHAPE", `REFERRALS_LIST_SHAPE: Referrals list not found. ${NOTHING_READ}`);
+  const outcome = checkList({
+    rows: rows.length,
+    unread,
+    headingsMissing: headingless > 0,
+    dataRows: headingless,
+    confirmed,
+    ...(options.page ? { page: options.page } : {}),
+  });
+  options.onOutcome?.(outcome);
   return rows;
 }
 

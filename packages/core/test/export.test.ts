@@ -623,3 +623,54 @@ describe("exportAll with document lists that are not complete", () => {
     expect(readme).not.toContain("packages/cli/src/main.ts");
   });
 });
+
+describe("exportAll with lists that are empty without confirmation", () => {
+  /** The fixture client, with these lists answering no rows that nothing confirms. */
+  function unconfirmed(): ExportClient {
+    const { client } = fakeClient();
+    const none = async (options?: { onUnconfirmedEmpty?: () => void }) => {
+      options?.onUnconfirmedEmpty?.();
+      return [];
+    };
+    return {
+      ...client,
+      listLabs: none,
+      listLabOrders: none,
+      listRecords: (_id, options) => none(options),
+      listDocuments: (_id, options) => none(options),
+    };
+  }
+  const LISTS = ["labs/list.json", "lab-orders/list.json", "records/diagnoses/list.json", "documents/form17/list.json"];
+
+  test("a first run writes the flag, and names the lists in the report and README", async () => {
+    const sink = new MemorySink();
+    const report = await exportAll(unconfirmed(), sink, clock);
+    for (const rel of LISTS) {
+      expect(sink.json(rel)).toMatchObject({ emptyUnconfirmed: true, data: [] });
+      expect(report.unconfirmed).toContain(rel);
+    }
+    expect(sink.files.get("README.md")).toContain("## Lists that came back empty without confirmation");
+  });
+
+  test("a rerun keeps the older list, and a later good run removes the flag", async () => {
+    const sink = new MemorySink();
+    await exportAll(fakeClient().client, sink, clock);
+    const earlier = LISTS.map((rel) => sink.json(rel).data);
+    const report = await exportAll(unconfirmed(), sink, clock);
+    LISTS.forEach((rel, i) => {
+      expect(sink.json(rel).data).toEqual(earlier[i]);
+      if (earlier[i].length) expect(sink.json(rel)).not.toHaveProperty("emptyUnconfirmed");
+      expect(report.unconfirmed).toContain(rel);
+    });
+    const fresh = new MemorySink();
+    await exportAll(unconfirmed(), fresh, clock);
+    await exportAll(fakeClient().client, fresh, clock);
+    for (const rel of LISTS) expect(fresh.json(rel)).not.toHaveProperty("emptyUnconfirmed");
+  });
+
+  test("a current-only export says the expired prescriptions were left out", async () => {
+    const sink = new MemorySink();
+    await exportAll(fakeClient().client, sink, { ...clock, includeExpired: false });
+    expect(sink.json("prescriptions/list.json")).toMatchObject({ expiredLeftOut: true });
+  });
+});

@@ -31,7 +31,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "List laboratory history rows.",
     description: "Reads LabsTestList.aspx.",
     options: ["from", "to", "json"],
-    notes: "Date format is dd.MM.yyyy. listLabs walks the pager. Up to 40 pages per search; a cut answer says `truncated: true`.",
+    notes: "Date format is dd.MM.yyyy. listLabs walks the pager. Up to 40 pages per search; a cut answer says `truncated: true`. An empty list nothing confirms says `emptyUnconfirmed` (also on stderr): it does not mean there are none.",
   },
   lab: {
     usage: "lab --ref TOKEN [--json]",
@@ -50,7 +50,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "List prescriptions (מרשמים).",
     description: "Reads PatientPrescriptionsex.aspx.",
     options: ["from", "to", "include-expired", "json"],
-    notes: "No PDF/print. listPrescriptions walks the gridPager. Up to 40 pages per search; a cut answer says `truncated: true`.",
+    notes: "No PDF/print. listPrescriptions walks the gridPager. Up to 40 pages per search; a cut answer says `truncated: true`. Without --include-expired the answer says `expiredLeftOut` (also on stderr).",
   },
   "prescription-status": {
     usage:
@@ -66,6 +66,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "List lab orders (הפניות לבדיקות מעבדה).",
     description: "Reads LabOrderList.aspx. Not MedicalReferrals.",
     options: ["json"],
+    notes: "An empty list nothing confirms says `emptyUnconfirmed` (also on stderr): it does not mean there are none.",
   },
   "lab-order": {
     usage: "lab-order --ref TOKEN [--json]",
@@ -80,7 +81,7 @@ export const COMMANDS: Record<string, Command> = {
     description:
       "Searches one documents page: visit_summaries (סיכומי ביקור רפואה יועצת), hospital_summaries (סיכומים מבתי חולים, searched per hospital), medical_approvals (אישורים רפואיים) or form17 (התחייבויות, last year only). The whole date range the portal allows is searched unless --from/--to say otherwise; a search that fills the portal's 10-row page is split by date, down to one day. When a single day, or form17, fills it there may be more, and the answer says `truncated: true` with `fullPage`. A hospital that could not be read does not hide the others: `incomplete: true` and `failedHospitals` (without --json, both are said on stderr).",
     options: ["source", "from", "to", "json"],
-    notes: "Rows carry an opaque ref token for `document`. Never invent action URLs.",
+    notes: "Rows carry an opaque ref token for `document`. Never invent action URLs. A row with `noDocument: true` (`(no PDF)` in text) is listed but has no PDF here. An empty list nothing confirms says `emptyUnconfirmed`: it does not mean there are none.",
   },
   document: {
     usage: "document --ref TOKEN --out FILE",
@@ -94,7 +95,7 @@ export const COMMANDS: Record<string, Command> = {
     description:
       "Sources: diagnoses (האבחנות שלי), sensitivities (הרגישויות שלי), appointments (תורים עתידיים, from the home page), recommendations (המלצות רפואיות, the portal's own), vaccinations (החיסונים שעשיתי) and blood_type (סוג הדם) from the endpoints the portal's React pages read, chronic_medications (תרופות קבועות), medicines_purchased (תרופות שנקנו, since 08.2008), medication_approvals (אישורי תרופות), imaging_clinics / imaging_hospitals / imaging_external (פענוחי דימות, with the report PDF), hospital_visits (ביקורים בבתי החולים של כללית), hospital_labs (בדיקות מעבדה מבתי חולים), referrals (הפניות, last year only, with the PDF). Rows are kept as the portal shows them: the grid's Hebrew headers are the keys. Pages with a date-range search are asked for their whole range unless --from/--to say otherwise; per-hospital pages are searched once per hospital; a pager is walked, and a full page without one is split by date; a single day that still fills it may have more, and the answer says so (`truncated: true`, `fullPage`).",
     options: ["source", "from", "to", "json"],
-    notes: "Rows with a PDF carry an opaque ref token for `record-document`. Never invent action URLs. Up to 40 pages per search; a cut answer says `truncated: true`. When a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals` (without --json, on stderr).",
+    notes: "Rows with a PDF carry an opaque ref token for `record-document`. Never invent action URLs. Up to 40 pages per search; a cut answer says `truncated: true`. When a hospital could not be read, the answer says `incomplete: true` and names it in `failedHospitals` (without --json, on stderr). An empty list nothing confirms says `emptyUnconfirmed`: it does not mean there are none.",
   },
   "record-document": {
     usage: "record-document --ref TOKEN --out FILE",

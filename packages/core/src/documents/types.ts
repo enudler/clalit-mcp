@@ -53,8 +53,12 @@ export interface DocumentListItem {
   date?: string;
   /** Remaining row cells as shown (doctor, specialty, hospital, …). */
   details: string[];
-  ref: DocumentRef;
-  refToken: string;
+  /** Absent when `noDocument`. */
+  ref?: DocumentRef;
+  /** Absent when `noDocument`. */
+  refToken?: string;
+  /** The document is listed, but the page offers no PDF for it. */
+  noDocument?: true;
 }
 
 export interface ListDocumentsOptions {
@@ -66,6 +70,8 @@ export interface ListDocumentsOptions {
   onTruncated?: (cut: Truncation) => void;
   /** Told which hospitals could not be read in full; the others' rows are returned. */
   onFailedHospitals?: (failed: FailedHospital[]) => void;
+  /** Told when there are no rows and nothing known says there are none. */
+  onUnconfirmedEmpty?: () => void;
 }
 
 export interface ClalitDocument {

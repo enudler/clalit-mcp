@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- **A medical list is empty only when Clalit says so**: a page that was not understood could read as "there are none". Lab, record, document and lab-order lists with no rows and no known "no results" mark now say `emptyUnconfirmed: true` (MCP, `--json`, stderr, export; an export keeps the earlier list). Unread rows, an empty later page, missing headings and the like are `LIST_*` errors that name the rule, or `failedHospitals` for one hospital. An empty `{}` from vaccinations or blood type is now an error. A visible `.NoResultsWrapper` that says "לא נמצאו" confirms an empty record or document list.
+- **Documents without a PDF are listed**: with `noDocument: true` and no ref. A list where no row has a document action is `LIST_NO_ACTION`.
+- **Also**: `truncated` with `morePages` when a page links to further pages that are not read; `expiredLeftOut` on prescriptions; record cells without a heading are kept as `עמודה <n>`.
 - **A hospital lab result is never picked at random**: `get_hospital_lab_result` / `hospital-lab-result` used to open the first test that matched a date or a test number. When several match, it now fails with `SEVERAL_TESTS` and lists them; narrow it with `testNumber` / `--test`, the new `section` / `--section`, or `date` / `--date` (which now also narrows a test number). With a date, only that day is searched, and the days around it when that comes back empty. A bare link is unchanged.
 - **Export keeps two hospital lab results that look alike**: tests of one day and section without a number, or with the same number, can share a file name, and only the first was saved. The second file's name now ends in a hash of its content; existing names are unchanged.
 - **A document the portal says does not exist is not downloaded**: `get_document` now reads the existence check's answer, as `get_record_document` already did: `false`, `0` or `null` is `NO_DOCUMENT`. It could return the document selected before.

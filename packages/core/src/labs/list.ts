@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { ParseError } from "../errors.js";
+import { checkList, gridById, gridHeadings, isDataRow, otherGridDataRows, type ListParseOptions, type ListRule } from "../list-check.js";
 import { assertNotFailedPage, looksLikeLabsListChrome } from "../webforms.js";
 import type { LabDetailRef, LabListItem } from "./types.js";
 
@@ -40,35 +41,44 @@ function parseDetailRef(href: string): LabDetailRef | undefined {
  * Parse LabsTestList.aspx HTML into owner lab rows.
  * Only follows detail links present in the list (own record). Never invents refs.
  */
-export function parseLabsListHtml(html: string): LabListItem[] {
+export function parseLabsListHtml(html: string, options: ListParseOptions = {}): LabListItem[] {
   const $ = cheerio.load(html);
   const items: LabListItem[] = [];
   const seen = new Set<string>();
 
+  const done = (rows: LabListItem[], unread: ListRule[], grid: { headingsMissing?: boolean; dataRows?: number } = {}) => {
+    if (rows.length === 0) assertNotFailedPage(html);
+    const outcome = checkList({ ...grid, rows: rows.length, unread, ...(options.page ? { page: options.page } : {}) });
+    options.onOutcome?.(outcome);
+    return rows;
+  };
+
   // Prefer the observed grid id; fall back to any table that links to LabTestDetails.
-  const grid =
-    $("#gvTestListInDateRange").length > 0
-      ? $("#gvTestListInDateRange")
-      : $("#ctl00_ctl00_cphBody_bodyContent_LabsHistory1_gvTestListInDateRange").length > 0
-        ? $("#ctl00_ctl00_cphBody_bodyContent_LabsHistory1_gvTestListInDateRange")
-        : $("table").filter((_, t) => $(t).find('a[href*="LabTestDetails.aspx"]').length > 0).first();
+  const byId = gridById($, "gvTestListInDateRange");
+  const grid = byId.length > 0 ? byId : $("table").filter((_, t) => $(t).find('a[href*="LabTestDetails.aspx"]').length > 0).first();
 
   if (grid.length === 0) {
     // Login redirect "Object moved" bodies mention LabsTestList only inside ReturnUrl —
     // never treat that as an empty labs list.
     assertNotFailedPage(html);
-    // Empty history is valid only when real list chrome is present.
-    if (looksLikeLabsListChrome(html)) return [];
+    const other = otherGridDataRows($);
+    // Empty history needs real list chrome, and even then nothing says there are none.
+    if (other > 0 || looksLikeLabsListChrome(html)) return done([], [{ code: "LIST_OTHER_TABLE", count: other }]);
     // Say which page came back instead: the title and the portal's own page heading, never a value.
     const title = $("title").first().text().replace(/\s+/g, " ").trim();
     const heading = $("[id$='lblPageTitle_adm'], h1").first().text().replace(/\s+/g, " ").trim();
     const where = [title, heading].filter(Boolean).join(" / ");
-    throw new ParseError("LABS_LIST_SHAPE", `Labs list grid not found${where ? ` (the portal answered with: ${where})` : ""}.`);
+    throw new ParseError("LABS_LIST_SHAPE", `LABS_LIST_SHAPE: Labs list grid not found${where ? ` (the portal answered with: ${where})` : ""}.`);
   }
 
+  const headings = gridHeadings($, grid[0]!);
+  let dataRows = 0;
+  let unread = 0;
   grid.find("tr").each((_, tr) => {
     const row = $(tr);
     if (row.find("th").length > 0) return;
+    const data = isDataRow($, tr, headings);
+    if (data) dataRows++;
 
     const link = row.find('a[href*="LabTestDetails.aspx"]').first();
     const href = link.attr("href");
@@ -106,6 +116,12 @@ export function parseLabsListHtml(html: string): LabListItem[] {
       seen.add(key);
     }
 
+    // A row without a result link needs a date and a name of its own.
+    if (!ref && (!date || name === "—")) {
+      if (data) unread++;
+      return;
+    }
+
     items.push({
       ...(ref ? { ref } : { ref: { s: "", d: "", ls: "" } }),
       date,
@@ -117,10 +133,7 @@ export function parseLabsListHtml(html: string): LabListItem[] {
     });
   });
 
-  // Drop placeholder rows without detail and without meaningful text
-  const rows = items.filter((item) => item.hasDetail || (item.date && item.name && item.name !== "—"));
-  if (rows.length === 0) assertNotFailedPage(html);
-  return rows;
+  return done(items, [{ code: "LIST_UNREAD_ROWS", count: unread, of: dataRows, kind: "lab row" }], { headingsMissing: headings.length === 0, dataRows });
 }
 
 /** Encode a detail ref into a stable CLI/MCP handle (not a portal secret format guarantee). */

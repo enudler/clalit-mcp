@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { NOTHING_READ, ParseError } from "../errors.js";
+import { checkList, type ListParseOptions } from "../list-check.js";
 import { assertNotFailedPage, looksLikePrescriptionsListChrome, visiblePage } from "../webforms.js";
 import type { PrescriptionListItem, PrescriptionMedicine } from "./types.js";
 
@@ -130,33 +131,46 @@ function saysNoPrescriptions(html: string): boolean {
 }
 
 /**
+ * The live portal draws one medicine as sibling nodes sharing an id prefix (a link with the data-* attributes,
+ * and a details panel without them). A node without such an id counts alone.
+ */
+function medicineKey(id: string | undefined, index: number): string {
+  return /^.*?rptMedicine_ctl\d+(?=_|$)/i.exec(id ?? "")?.[0] ?? `node ${index}`;
+}
+
+/**
  * Parse PatientPrescriptionsex.aspx HTML into own prescription rows.
  * Uses rptPatientPrescriptions → nested rptMedicine with data-* attrs only.
  */
-export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[] {
+export function parsePrescriptionsListHtml(html: string, options: ListParseOptions = {}): PrescriptionListItem[] {
   const $ = cheerio.load(html);
 
-  // Medicine nodes carrying portal-issued opaque ids.
-  const medicineNodes = $("[data-prescription][data-medicineId], [data-prescription][data-medicineid]").toArray();
-
-  // Also match case variants cheerio lowercases in HTML5 mode for data-* lookups.
-  const nodes =
-    medicineNodes.length > 0
-      ? medicineNodes
-      : $("[data-prescription]").filter((_, el) => {
-          const a = $(el).attr("data-medicineId") ?? $(el).attr("data-medicineid");
-          return Boolean(a && a.trim());
-        }).toArray();
-
-  if (nodes.length === 0) {
-    assertNotFailedPage(html);
-    if (saysNoPrescriptions(html)) return [];
-    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `Prescriptions list repeaters not found. ${NOTHING_READ}`);
-  }
+  // Every medicine panel, and every node carrying a prescription number: each medicine must be read from one of its nodes.
+  const nodes = $("[id$='pnlMedicalDetails'], [data-prescription]").toArray();
+  const keys = nodes.map((el, i) => medicineKey($(el).attr("id"), i));
+  const read = new Set<string>();
+  const done = (items: PrescriptionListItem[]) => {
+    if (items.length === 0) assertNotFailedPage(html);
+    const page = options.page ?? 1;
+    const medicines = new Set(keys).size;
+    const unread = medicines - read.size;
+    const confirmed = items.length === 0 && saysNoPrescriptions(html);
+    if (items.length === 0 && !confirmed && unread === 0 && page === 1) {
+      throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `PRESCRIPTIONS_LIST_SHAPE: Prescriptions list repeaters not found. ${NOTHING_READ}`);
+    }
+    const outcome = checkList({
+      rows: items.length,
+      unread: [{ code: "LIST_UNREAD_ROWS", count: unread, of: medicines, kind: "prescription medicine" }],
+      confirmed,
+      page,
+    });
+    options.onOutcome?.(outcome);
+    return items;
+  };
 
   const byRx = new Map<string, PrescriptionListItem>();
 
-  for (const el of nodes) {
+  for (const [index, el] of nodes.entries()) {
     const node = $(el);
     const prescriptionNo = attrOpaque(node.attr("data-prescription"));
     const medicineId =
@@ -170,6 +184,7 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
     );
 
     if (!prescriptionNo || !medicineId || !medicineFormName || !medicineStartDate) continue;
+    read.add(keys[index]!);
 
     const localName = extractMedicineDisplayName($, node);
 
@@ -217,13 +232,7 @@ export function parsePrescriptionsListHtml(html: string): PrescriptionListItem[]
     if (!dup) item.medicines.push(medicine);
   }
 
-  const items = [...byRx.values()].filter((i) => i.medicines.length > 0);
-  if (items.length === 0) {
-    assertNotFailedPage(html);
-    if (saysNoPrescriptions(html)) return [];
-    throw new ParseError("PRESCRIPTIONS_LIST_SHAPE", `Prescriptions list repeaters not found. ${NOTHING_READ}`);
-  }
-  return items;
+  return done([...byRx.values()].filter((i) => i.medicines.length > 0));
 }
 
 /** Read hdnSectionID (or similar) for IssueDrugs sectionId — opaque portal value. */

@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { documentSource, type ListDocumentsOptions } from "../src/documents/index.js";
 import { UpstreamError } from "../src/errors.js";
 import { ClalitReaders } from "../src/readers.js";
-import { recordSource, type FailedHospital } from "../src/records/index.js";
+import { ALL_RECORD_SOURCES, recordSource, type FailedHospital } from "../src/records/index.js";
 import type { ClalitTransport } from "../src/transport.js";
 import { truncationFields, type Truncation } from "../src/truncation.js";
 
@@ -29,8 +29,10 @@ const framed = (content: string, menu: string, hospitals: string[]) =>
   `<html><body><form><input type="hidden" name="__VIEWSTATE" value="vs"/><select name="${menu}"><option value="0">בחר</option>${hospitals
     .map((v) => `<option value="${v}">בית חולים ${v}</option>`)
     .join("")}</select>${content}</form></body></html>`;
+/** One made-up grid stands for every record source, so its id names all their grids. */
+const GRID_IDS = ALL_RECORD_SOURCES.flatMap((s) => s.gridId ?? []).join(" ");
 const grid = (rows: Doc[]) =>
-  `<table class="ClalitGridTable"><tr><th>תאריך</th><th>שם</th></tr>${rows
+  `<table class="ClalitGridTable" id="${GRID_IDS}"><tr><th>תאריך</th><th>שם</th></tr>${rows
     .map(
       (r) =>
         `<tr class="ClalitGridRow"><td>${r.date}</td><td>row-${r.id}</td><td class="ClalitGridActions"><a data-actionurl="/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=${r.id}">v</a></td></tr>`,

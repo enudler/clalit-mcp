@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import type { AnyNode } from "domhandler";
 import { ParseError, ReauthenticationRequired, UpstreamError } from "./errors.js";
 
 export interface WebFormsState {
@@ -177,11 +178,19 @@ export function looksLikeLabOrdersListChrome(html: string): boolean {
 /** The page as a person sees it: what is hidden, and what is never shown as text, is taken out. */
 export function visiblePage(html: string): cheerio.CheerioAPI {
   const $ = cheerio.load(html);
-  $("script, style, template, noscript, [hidden], .NoDisplay, .DisplayNone").remove();
+  $(`script, style, template, noscript, ${HIDDEN}`).remove();
   $("[style]")
-    .filter((_, el) => /display\s*:\s*none|visibility\s*:\s*hidden/i.test($(el).attr("style") ?? ""))
+    .filter((_, el) => HIDDEN_STYLE.test($(el).attr("style") ?? ""))
     .remove();
   return $;
+}
+
+const HIDDEN = "[hidden], .NoDisplay, .DisplayNone";
+const HIDDEN_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden/i;
+
+/** Whether the element, or one around it, is hidden by the same marks `visiblePage` removes. */
+export function isHidden($: cheerio.CheerioAPI, el: AnyNode): boolean {
+  return [el, ...$(el).parents().toArray()].some((n) => $(n).is(HIDDEN) || HIDDEN_STYLE.test($(n).attr("style") ?? ""));
 }
 
 /** "תקלה זמנית. נסה שוב מאוחר יותר" shown where the results would be (not merely present in the page's hidden messages). */

@@ -13,10 +13,7 @@ const GRID = `<table><tr><th>תאריך</th><th>רופא</th><th>תחום</th><t
   <td class="ClalitGridActions"><ul><li><a class="VisitSummaryViewBtn GridBtn" href="javascript:void(0);"
     data-actionurl="/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/1/1?docId=123456">הצגה</a></li></ul></td>
 </tr>
-<tr class="ClalitGridAltRow">
-  <td><span>01.02.2025</span></td><td><span>פלונית אלמונית</span></td><td><span>תחום לדוגמה</span></td>
-  <td class="ClalitGridActions"><a class="GridBtn" data-actionurl="https://evil.example/steal">x</a></td>
-</tr></table>
+</table>
 <select name="ddlHospitalName"><option value="0">בחר בית חולים</option><option value="999">בית חולים לדוגמה</option></select>`;
 
 describe("document sources", () => {
@@ -25,10 +22,22 @@ describe("document sources", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.date).toBe("01.03.2026");
     expect(rows[0]!.details).toEqual(["ישראל ישראלי", "רפואה כללית"]);
-    expect(decodeDocumentRef(rows[0]!.refToken)).toEqual({
+    expect(decodeDocumentRef(rows[0]!.refToken!)).toEqual({
       source: "visit_summaries",
       actionUrl: "/OnlineWeb/api/SummaryLetterPdf/DoesPdfExists/1/1?docId=123456",
     });
+  });
+
+  test("an off-portal or nested action is an error, never a ref", () => {
+    const rows = [
+      '<td>01.02.2025</td><td class="ClalitGridActions"><a data-actionurl="https://evil.example/steal">x</a></td>',
+      `<td>01/01/2026</td><td class="ClalitGridActions"><a data-actionurl="/OnlineWeb/api/Form17/DoesPdfExists" data-actiondata='{"nested":{"x":"y"}}'>v</a></td>`,
+    ];
+    for (const row of rows) {
+      expect(() => parseDocumentsListHtml(`<table><tr class="ClalitGridRow">${row}</tr></table>`, "form17")).toThrow(
+        expect.objectContaining({ code: "LIST_ACTION_UNREADABLE" }),
+      );
+    }
   });
 
   test("refuses refs outside the portal API or for unknown sources", () => {
@@ -47,15 +56,13 @@ describe("document sources", () => {
 <tr class="ClalitGridRow"><td>01/03/2026</td><td class="ClalitGridActions">
   <a class="GridBtn" data-actionurl="/OnlineWeb/api/Form17/DoesPdfExists" data-actiondata='{"issueDate":"01/03/2026","tofes17No":"abc%252f"}'>v</a>
   <a class="GridBtnPrint" data-actionurl="/OnlineWeb/api/Form17/DoesPdfExists" data-actiondata='{"issueDate":"01/03/2026","tofes17No":"abc%252f"}'>p</a></td></tr>
-<tr class="ClalitGridRow"><td>01/01/2026</td><td class="ClalitGridActions">
-  <a data-actionurl="/OnlineWeb/api/Form17/DoesPdfExists" data-actiondata='{"nested":{"x":"y"}}'>v</a></td></tr>
 </table>`;
     const rows = parseDocumentsListHtml(html, "form17");
     expect(rows).toHaveLength(2);
     expect(rows[0]!.date).toBe("01.01.2017");
-    expect(rows[0]!.ref.actionUrl).toBe("/onlineweb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=42");
+    expect(rows[0]!.ref!.actionUrl).toBe("/onlineweb/api/SummaryLetterPdf/DoesPdfExists/2/1?docId=42");
     expect(rows[1]!.date).toBe("01.03.2026");
-    expect(decodeDocumentRef(rows[1]!.refToken).actionData).toBe('{"issueDate":"01/03/2026","tofes17No":"abc%252f"}');
+    expect(decodeDocumentRef(rows[1]!.refToken!).actionData).toBe('{"issueDate":"01/03/2026","tofes17No":"abc%252f"}');
   });
 
   test("fan-out options skip the placeholder", () => {

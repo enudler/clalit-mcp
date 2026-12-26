@@ -36,6 +36,8 @@ export interface RecordRow {
 export interface FailedHospital {
   value: string;
   name: string;
+  /** The `LIST_*` error message, when the hospital's page was not understood; absent for a temporary fault. */
+  rule?: string;
 }
 
 export interface ListRecordsOptions {
@@ -51,8 +53,10 @@ export interface ListRecordsOptions {
   onPage?: (rows: RecordRow[]) => Promise<void>;
   /** Called once, after reading, when the list stopped at the page limit and the portal has more pages. */
   onTruncated?: (cut: Truncation) => void;
-  /** Called once, after reading, when some (not all) hospitals ended in the portal's temporary fault. */
+  /** Called once, after reading, when some (not all) hospitals could not be read. */
   onFailedHospitals?: (failed: FailedHospital[]) => void;
+  /** Called once, after reading, when there are no rows and nothing known says there are none. */
+  onUnconfirmedEmpty?: () => void;
 }
 
 export interface RecordDocument {

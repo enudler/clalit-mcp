@@ -1,3 +1,5 @@
+import * as cheerio from "cheerio";
+import { hasPageLink, isListError, listError, type ListOutcome } from "./list-check.js";
 import {
   DOCUMENT_PAGE_ROWS,
   LABS_LIST_FIELDS,
@@ -174,6 +176,22 @@ function hospitalOptions(page: string, name: string): Array<[string, string]> {
   return options;
 }
 
+/** A hospital search whose answer lost the menu was not understood: it must not read as a hospital with nothing. */
+function assertHospitalMenu(html: string, name: string): void {
+  if (cheerio.load(html)(`select[name="${name}"]`).length > 0) return;
+  assertNotFailedPage(html);
+  throw listError({ code: "LIST_NO_HOSPITAL_MENU" });
+}
+
+function failedHospital([value, name]: [string, string], e: unknown): FailedHospital {
+  return { value, name, ...(isListError(e) ? { rule: e.message } : {}) };
+}
+
+/** Judged on the whole list: one search may well hold only documents without a PDF. */
+function assertSomeAction(rows: DocumentListItem[]): void {
+  if (rows.length && rows.every((r) => r.noDocument)) throw listError({ code: "LIST_NO_ACTION", count: rows.length });
+}
+
 function omitFamilySliderFields(fields: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(fields)) {
@@ -201,6 +219,13 @@ function labListItemKey(item: LabListItem): string {
     return `${item.ref.s}|${item.ref.d}|${item.ref.ls}`;
   }
   return `${item.date}|${item.name}|${item.summary ?? ""}`;
+}
+
+export interface ListLabOrdersOptions {
+  /** Told when the page links to further pages, which are not read. */
+  onTruncated?: (cut: Truncation) => void;
+  /** Told when there are no rows and nothing known says there are none. */
+  onUnconfirmedEmpty?: () => void;
 }
 
 export class ClalitReaders {
@@ -233,7 +258,7 @@ export class ClalitReaders {
 
     while (true) {
       pagesFetched += 1;
-      for (const item of parseLabsListHtml(html)) {
+      for (const item of parseLabsListHtml(html, { page: pagesFetched })) {
         const key = labListItemKey(item);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -267,6 +292,7 @@ export class ClalitReaders {
       currentPage = nextPage;
     }
 
+    if (collected.length === 0) options.onUnconfirmedEmpty?.();
     return collected;
   }
 
@@ -349,7 +375,7 @@ export class ClalitReaders {
 
     while (true) {
       pagesFetched += 1;
-      for (const item of parsePrescriptionsListHtml(html)) {
+      for (const item of parsePrescriptionsListHtml(html, { page: pagesFetched })) {
         if (byPrescriptionNo.has(item.prescriptionNo)) continue;
         byPrescriptionNo.set(item.prescriptionNo, item);
       }
@@ -423,7 +449,7 @@ export class ClalitReaders {
   }
 
   /** listLabOrders — GET LabOrderList.aspx (הפניות לבדיקות מעבדה). */
-  async listLabOrders(): Promise<ListedLabOrder[]> {
+  async listLabOrders(options: ListLabOrdersOptions = {}): Promise<ListedLabOrder[]> {
     this.transport.assertNotIdleExpired();
     const listUrl = PORTAL_ORIGIN + PATHS.labOrdersList;
     const response = await this.transport.request(listUrl);
@@ -433,7 +459,10 @@ export class ClalitReaders {
       // Presence OK; never POST au/cu.
     }
 
-    const items = parseLabOrdersListHtml(html);
+    let unconfirmed = false;
+    const items = parseLabOrdersListHtml(html, { onOutcome: (o) => { unconfirmed = o === "unconfirmed-empty"; } });
+    if (hasPageLink(html)) options.onTruncated?.({ morePages: true });
+    if (unconfirmed) options.onUnconfirmedEmpty?.();
     return items.map((item) => ({
       ...item,
       ...(item.hasDetail ? { refToken: encodeLabOrderRef(item.ref) } : {}),
@@ -465,9 +494,20 @@ export class ClalitReaders {
     const listUrl = PORTAL_ORIGIN + source.path;
     const page = await readPage(await this.transport.request(listUrl));
     const search = source.search;
+    // An empty list is confirmed only when every answer read showed the portal's "nothing found" mark.
+    let unmarked = false;
+    const onOutcome = (o: ListOutcome) => {
+      unmarked ||= o === "unconfirmed-empty";
+    };
     if (!search) {
-      const rows = parseDocumentsListHtml(page, source.id);
-      if (rows.length >= DOCUMENT_PAGE_ROWS) options.onTruncated?.({ fullPage: true });
+      const rows = parseDocumentsListHtml(page, source.id, { onOutcome });
+      assertSomeAction(rows);
+      const cut: Truncation = {
+        ...(rows.length >= DOCUMENT_PAGE_ROWS ? { fullPage: true } : {}),
+        ...(hasPageLink(page) ? { morePages: true } : {}),
+      };
+      if (cut.fullPage || cut.morePages) options.onTruncated?.(cut);
+      if (rows.length === 0 && unmarked) options.onUnconfirmedEmpty?.();
       return rows;
     }
 
@@ -481,13 +521,13 @@ export class ClalitReaders {
     const failed: FailedHospital[] = [];
     let lastFault: unknown;
     let answered = false;
+    let morePages = false;
     for (const option of fanOut) {
       // Every answered search as it arrives: what is left of this hospital if a later request fails.
       const arrived: DocumentListItem[] = [];
       const searchOnce = async (rangeFrom: string, rangeTo: string): Promise<DocumentListItem[]> => {
         const fields = { ...search.fields, [search.fromField]: rangeFrom, [search.toField]: rangeTo };
-        const html = await readPage(await this.transport.request(listUrl));
-        const state = listFormState(html);
+        const state = listFormState(await readPage(await this.transport.request(listUrl)));
         const cleanState = { ...state, hidden: omitFamilySliderFields(state.hidden) };
         const response = await this.transport.request(listUrl, {
           method: "POST",
@@ -499,7 +539,11 @@ export class ClalitReaders {
             "",
           ),
         });
-        const rows = parseDocumentsListHtml(await readPage(response), source.id);
+        const html = await readPage(response);
+        if (search.fanOutSelect) assertHospitalMenu(html, search.fanOutSelect);
+        const rows = parseDocumentsListHtml(html, source.id, { onOutcome });
+        // A full search is split by date (or reported as a full day), so only a shorter one is judged.
+        if (rows.length < DOCUMENT_PAGE_ROWS && hasPageLink(html)) morePages = true;
         answered = true;
         arrived.push(...rows);
         return rows;
@@ -508,16 +552,18 @@ export class ClalitReaders {
       try {
         rows = await searchSplitting(searchOnce, from, to, (day) => fullDays.add(day));
       } catch (e) {
-        if (!option || !isPortalFault(e)) throw e;
+        if (!option || !(isPortalFault(e) || isListError(e))) throw e;
         // Every hospital so far has failed: do not ask a portal that is down for all the others.
         if (!answered && failed.length + 1 >= HOSPITAL_FAULTS_BEFORE_GIVING_UP) throw e;
-        failed.push({ value: option[0], name: option[1] });
+        failed.push(failedHospital(option, e));
         lastFault = e;
-        rows = arrived;
+        // What arrived holds a full search and its halves: a row without a ref is kept once.
+        rows = [...new Map(arrived.map((r, i) => [r.noDocument ? JSON.stringify([r.date, r.details]) : String(i), r])).values()];
       }
       for (const item of rows) {
-        if (seen.has(item.refToken)) continue;
-        seen.add(item.refToken);
+        // A row without a PDF has nothing to be told apart by, so it is never dropped.
+        if (item.refToken && seen.has(item.refToken)) continue;
+        if (item.refToken) seen.add(item.refToken);
         // The hospital is the search, not a grid column; keep it with the row.
         collected.push(option ? { ...item, details: [option[1], ...item.details] } : item);
       }
@@ -526,7 +572,11 @@ export class ClalitReaders {
       if (failed.length === fanOut.length) throw lastFault;
       options.onFailedHospitals?.(failed);
     }
-    if (fullDays.size) options.onTruncated?.(fullPageCut(fullDays));
+    assertSomeAction(collected);
+    if (fullDays.size || morePages) {
+      options.onTruncated?.({ ...(fullDays.size ? fullPageCut(fullDays) : {}), ...(morePages ? { morePages: true } : {}) });
+    }
+    if (collected.length === 0 && (unmarked || failed.length || !fanOut.length)) options.onUnconfirmedEmpty?.();
     return collected;
   }
 
@@ -587,12 +637,30 @@ export class ClalitReaders {
         headers: { accept: "application/json, text/plain, */*", ...(source.apiMethod === "POST" ? { "content-type": "application/json" } : {}) },
         ...(source.apiMethod === "POST" ? { method: "POST", body: source.apiBody ?? "null" } : {}),
       });
-      return parseApiJson(await readPage(res), source.id);
+      let unconfirmed = false;
+      const rows = parseApiJson(await readPage(res), source.id, { onOutcome: (o) => { unconfirmed = o === "unconfirmed-empty"; } });
+      if (unconfirmed) options.onUnconfirmedEmpty?.();
+      return rows;
     }
     const url = PORTAL_ORIGIN + source.path;
-    if (source.kind === "appointments") return parseAppointmentsHtml(await readPage(await this.transport.request(url)));
-    if (source.kind === "recommendations") return parseRecommendationsHtml(await readPage(await this.transport.request(url)));
-    const parse = (html: string) => parseRecordGridHtml(html, source.id);
+    if (source.kind === "appointments" || source.kind === "recommendations") {
+      const html = await readPage(await this.transport.request(url));
+      let unconfirmed = false;
+      const parsed = { onOutcome: (o: ListOutcome) => { unconfirmed = o === "unconfirmed-empty"; } };
+      const rows = source.kind === "appointments" ? parseAppointmentsHtml(html, parsed) : parseRecommendationsHtml(html, parsed);
+      if (hasPageLink(html)) options.onTruncated?.({ morePages: true });
+      if (unconfirmed) options.onUnconfirmedEmpty?.();
+      return rows;
+    }
+    // A page link on a source whose pager is not walked means rows that were not read.
+    let morePages = false;
+    // An empty list is confirmed only when every answer read showed the portal's "nothing found" mark.
+    let unmarked = false;
+    const parse = (html: string, pageNo: number) => {
+      const rows = parseRecordGridHtml(html, source.id, { page: pageNo, onOutcome: (o) => { unmarked ||= o === "unconfirmed-empty"; } });
+      if (!source.pagerLinkPrefix && rows.length < (source.search ? DOCUMENT_PAGE_ROWS : Infinity) && hasPageLink(html)) morePages = true;
+      return rows;
+    };
     const page = await readPage(await this.transport.request(url));
     const search = source.search;
     // One entry per pager walk that stopped at the limit: its oldest date.
@@ -606,11 +674,14 @@ export class ClalitReaders {
      */
     const reportCuts = () => {
       if (cuts.length) options.onTruncated?.(cutAt(cuts.includes(undefined) ? undefined : newestDate(cuts)));
-      if (fullDays.size) options.onTruncated?.(fullPageCut(fullDays));
+      if (fullDays.size || morePages) {
+        options.onTruncated?.({ ...(fullDays.size ? fullPageCut(fullDays) : {}), ...(morePages ? { morePages: true } : {}) });
+      }
     };
     if (!search) {
       const rows = await this.#walkRecordPager(url, source, page, {}, parse, onCut, options.onPage);
       reportCuts();
+      if (rows.length === 0 && unmarked) options.onUnconfirmedEmpty?.();
       return rows;
     }
 
@@ -650,6 +721,7 @@ export class ClalitReaders {
           body: buildPostBackBody(cleanState, fields, search.submit, ""),
         });
         const html = await readPage(response);
+        if (search.fanOutSelect) assertHospitalMenu(html, search.fanOutSelect);
         return this.#walkRecordPager(url, source, html, fields, parse, onCut, onPage);
       };
       // A pager source is asked for its whole range at once (its pager is walked); when the portal answers its
@@ -660,10 +732,10 @@ export class ClalitReaders {
       try {
         rows = await splitting(searchOnce, from, to, (day) => fullDays.add(day));
       } catch (e) {
-        if (!option || !isPortalFault(e)) throw e;
+        if (!option || !(isPortalFault(e) || isListError(e))) throw e;
         // Every hospital so far has failed: do not ask a portal that is down for all the others.
         if (!answered && failed.length + 1 >= HOSPITAL_FAULTS_BEFORE_GIVING_UP) throw e;
-        failed.push({ value: option[0], name: option[1] });
+        failed.push(failedHospital(option, e));
         lastFault = e;
         rows = arrived;
       }
@@ -680,6 +752,7 @@ export class ClalitReaders {
       options.onFailedHospitals?.(failed);
     }
     reportCuts();
+    if (collected.length === 0 && (unmarked || failed.length || !fanOut.length)) options.onUnconfirmedEmpty?.();
     return collected;
   }
 
@@ -689,11 +762,11 @@ export class ClalitReaders {
     source: NonNullable<ReturnType<typeof recordSource>>,
     firstHtml: string,
     fields: Record<string, string>,
-    parse: (html: string) => RecordRow[],
+    parse: (html: string, page: number) => RecordRow[],
     onCut: (oldest: string | undefined) => void,
     onPage?: (rows: RecordRow[]) => Promise<void>,
   ): Promise<RecordRow[]> {
-    const rows = parse(firstHtml);
+    const rows = parse(firstHtml, 1);
     if (onPage) await onPage(rows);
     let html = firstHtml;
     let current = 1;
@@ -708,7 +781,7 @@ export class ClalitReaders {
         body: buildPostBackBody(cleanState, fields, `${source.pagerLinkPrefix}${next}`, ""),
       });
       html = await readPage(response);
-      const pageRows = parse(html);
+      const pageRows = parse(html, pages + 1);
       if (onPage) await onPage(pageRows);
       rows.push(...pageRows);
       current = next;
@@ -746,7 +819,7 @@ export class ClalitReaders {
       });
       html = await readPage(response);
       let added = 0;
-      for (const row of parseReferralsHtml(html)) {
+      for (const row of parseReferralsHtml(html, { page: pages + 1 })) {
         const key = row.ref?.actionUrl ?? JSON.stringify(row.fields);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -810,7 +883,7 @@ export class ClalitReaders {
       let unread = false;
       for (let pages = 1; ; pages++) {
         const here = new Map<string, Map<string, RecordRow>>();
-        for (const r of parseRecordGridHtml(rendered, source.id).filter(matches)) {
+        for (const r of parseRecordGridHtml(rendered, source.id, { page: current }).filter(matches)) {
           const key = JSON.stringify(r.cells);
           here.set(key, (here.get(key) ?? new Map<string, RecordRow>()).set(JSON.stringify(r.links ?? []), r));
         }
@@ -842,7 +915,7 @@ export class ClalitReaders {
         rendered = await this.#searchHospitalLabs(listUrl, fields);
         for (let page = 2; page <= first.page; page++) rendered = await this.#hospitalLabsPage(listUrl, rendered, fields, page);
         const key = JSON.stringify(match!.cells);
-        match = parseRecordGridHtml(rendered, source.id).find((r) => JSON.stringify(r.cells) === key);
+        match = parseRecordGridHtml(rendered, source.id, { page: first.page }).find((r) => JSON.stringify(r.cells) === key);
       }
       const fresh = match?.links?.find((l) => /HospitalsLabTestDetails\.aspx/i.test(l));
       if (!fresh) throw new UpstreamError("DETAIL_NOT_FOUND", 404);

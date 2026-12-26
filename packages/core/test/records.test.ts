@@ -36,7 +36,7 @@ const IMAGING = `<html><body><form><input type="hidden" name="__VIEWSTATE" value
 </table></form></body></html>`;
 
 const HOSPITAL_LABS = `<html><body><form><input type="hidden" name="__VIEWSTATE" value="vs"/>
-<table class="ClalitGridTable"><tr><th>תאריך</th><th>בית חולים</th><th>מחלקה</th><th></th></tr>
+<table class="ClalitGridTable" id="x_gvTestListInDateRange"><tr><th>תאריך</th><th>בית חולים</th><th>מחלקה</th><th></th></tr>
 <tr class="ClalitGridRow"><td>02.03.2024</td><td>בית חולים לדוגמה</td><td>המטולוגיה</td><td><a href="/OnlineWeb/Services/HospitalsLabs/HospitalsLabTestDetails.aspx?x=1">הצגה</a></td></tr>
 </table></form></body></html>`;
 
@@ -234,7 +234,8 @@ describe("pages of their own shape", () => {
     for (const bad of ["<html><body>nope</body></html>", "", "  ", '[{"RecordId":', JSON.stringify("<html></html>"), "false", "true", "0", "7", JSON.stringify("false")]) {
       expect(() => parseApiJson(bad, "vaccinations")).toThrow(expect.objectContaining({ code: "API_ANSWER_SHAPE" }));
     }
-    for (const empty of ["null", "[]", "{}", '""', '{"Results":"[]"}']) expect(parseApiJson(empty, "vaccinations")).toEqual([]);
+    for (const empty of ["null", "[]", '""', '{"Results":"[]"}']) expect(parseApiJson(empty, "vaccinations")).toEqual([]);
+    expect(() => parseApiJson("{}", "vaccinations")).toThrow(expect.objectContaining({ code: "LIST_API_SHAPE" }));
   });
 
   test("hospital lab rows keep their detail link resolved against the page", () => {
